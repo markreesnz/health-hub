@@ -54,6 +54,7 @@ class CutStatusTests(unittest.TestCase):
         p = lambda n: os.path.join(self.tmp.name, n)
         self.patches = [mock.patch.object(server, "METRICS_FILE", p("metrics.json")),
                         mock.patch.object(server, "CUT_FILE", p("cut.json")),
+                        mock.patch.object(server, "FOOD_FILE", p("food.json")),
                         mock.patch.object(server, "metrics_for", lambda d: server._load_metrics_store().get(d, {})),
                         mock.patch.object(server, "training_week", lambda *a, **k: {}),
                         mock.patch.object(server, "alcohol_status", lambda *a, **k: {}),
@@ -89,6 +90,28 @@ class CutStatusTests(unittest.TestCase):
         self.assertTrue(c["waist"]["due"])
         server.cut_log_waist(103.5, self.today.isoformat())
         self.assertFalse(server.cut_status(self.today)["waist"]["due"])
+
+    def test_food_log_overrides_partial_apple_health_day(self):
+        # Apple Health held only part of day 5 (below the logged threshold); the MacroFactor food log
+        # has the full day, so it counts as logged at its real total.
+        d5 = (self.today - timedelta(days=5)).isoformat()
+        st = server._load_metrics_store()
+        st[d5]["kcal_in"] = {"value": 450}
+        server._save_metrics_store(st)
+        server._save_food({d5: {"items": [{"name": "x", "cal": 1900, "protein": 160}],
+                                "totals": {"cal": 1900, "protein": 160, "carbs": 100, "fat": 80}}})
+        c = server.cut_status(self.today)
+        row = next(r for r in c["week_rows"] if r["date"] == d5)
+        self.assertTrue(row["logged"])
+        self.assertEqual(row["kcal"], 1900)
+        self.assertEqual(row["protein"], 160)
+        self.assertEqual(next(x for x in c["scorecard"] if x["key"] == "logged")["value"], "5/7")
+
+    def test_old_saved_170_floor_follows_new_default(self):
+        server.cut_update_settings({"protein_floor": 170})
+        self.assertEqual(server.cut_settings()["protein_floor"], 185)
+        server.cut_update_settings({"protein_floor": 180})
+        self.assertEqual(server.cut_settings()["protein_floor"], 180)
 
     def test_bad_waist_rejected(self):
         with self.assertRaises(ValueError):

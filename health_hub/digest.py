@@ -203,6 +203,40 @@ def health_stats(today):
     return out
 
 
+# Exposures the digest reports (carbs-over-target is left out on purpose — Mark doesn't want
+# carb/fat commentary) and the outcomes worth a line in an email.
+FS_EXPOSURES = ("drinks", "late_meal", "over_cal", "processed", "fibre_30")
+FS_OUTCOMES = ("sleep_score", "hrv", "resting_hr", "deep")
+FS_MIN_EFFECT = 0.3
+
+
+def food_sleep_lines(fs: dict, limit: int = 4) -> list:
+    """The clearest evening→night links from the hub's food/sleep analysis, biggest first."""
+    found = []
+    for ex in fs.get("exposures") or []:
+        if ex.get("key") not in FS_EXPOSURES or not ex.get("enough"):
+            continue
+        for o in ex.get("outcomes") or []:
+            if o.get("key") not in FS_OUTCOMES or not o.get("enough") or o.get("effect") is None:
+                continue
+            if abs(o["effect"]) < FS_MIN_EFFECT:
+                continue
+            unit = f" {o['unit']}" if o.get("unit") else ""
+            fmt = (lambda v: f"{v:.1f}") if o.get("unit") == "h" else (lambda v: f"{v:.0f}")
+            verdict = "better" if o["effect"] > 0 else "worse"
+            found.append((abs(o["effect"]), {
+                "exposure": ex["label"], "outcome": o["label"], "verdict": verdict,
+                "text": f"{ex['label']}: {o['label'].lower()} {fmt(o['yes'])}{unit} vs {fmt(o['no'])}{unit} "
+                        f"without ({verdict}; {o['n_yes']} vs {o['n_no']} nights)"}))
+    found.sort(key=lambda x: -x[0])
+    return [f for _, f in found[:limit]]
+
+
+def food_sleep_stats(today):
+    return {"window_days": 60,
+            "links": food_sleep_lines(get(f"{_hub()}/insights/food-sleep?days=60"))}
+
+
 # ── Energy ──────────────────────────────────────────────────────────────────────
 def rate_period(day, slot):
     dow = date.fromisoformat(day).weekday()          # 0=Mon..6=Sun
@@ -320,7 +354,7 @@ def fmt_money(v):
     return f"${v:,.2f}"
 
 
-def build_html(today, insights, h, e, m):
+def build_html(today, insights, h, e, m, fs=None):
     esc = html.escape
     css_h2 = "font-size:15px;margin:26px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px"
     row = "padding:3px 10px 3px 0;font-size:13.5px"
@@ -346,6 +380,17 @@ def build_html(today, insights, h, e, m):
         parts.append(f"<tr><td style='{row}'>Weight</td><td style='{row}'><b>{wt['current']} kg</b>"
                      f"{esc(d)} <span style='color:#888'>goal {wt.get('goal')} kg</span></td></tr>")
     parts.append("</table>")
+
+    links = (fs or {}).get("links") or []
+    parts.append(f"<h2 style='{css_h2}'>🍽️ Food &amp; drink vs sleep <span style='font-weight:400;color:#888;font-size:12px'>"
+                 f"last 60 nights</span></h2>")
+    if links:
+        parts.append("<ul style='padding-left:20px;line-height:1.7;font-size:13.5px;margin:0'>")
+        parts += [f"<li>{esc(x['text'])}</li>" for x in links]
+        parts.append("</ul>")
+    else:
+        parts.append("<p style='font-size:13px;color:#888;margin:0'>No clear links yet — "
+                     "needs 3+ nights each way.</p>")
 
     parts.append(f"<h2 style='{css_h2}'>⚡ Energy</h2><table>")
     wow = ""
@@ -402,7 +447,8 @@ def run(dry=False, skip_refresh=False):
     if not skip_refresh:
         refresh_sources()
     stats, sections = {}, {}
-    for name, fn in [("health", health_stats), ("energy", energy_stats), ("money", money_stats)]:
+    for name, fn in [("health", health_stats), ("food_sleep", food_sleep_stats),
+                     ("energy", energy_stats), ("money", money_stats)]:
         try:
             sections[name] = fn(today)
             stats[name] = sections[name]
@@ -410,7 +456,7 @@ def run(dry=False, skip_refresh=False):
         except Exception as e:
             log(f"{name}: FAILED ({e})")
             sections[name] = None
-    if not any(sections.values()):
+    if not any(sections.get(k) for k in ("health", "energy", "money")):
         log("no data from any app — not sending")
         return {"ok": False, "error": "no data from any app"}
     insights = []
@@ -422,7 +468,8 @@ def run(dry=False, skip_refresh=False):
     body = build_html(today, insights, sections.get("health") or {},
                       sections.get("energy") or {},
                       sections.get("money") or {"accounts": [], "week_in": 0, "week_out": 0,
-                                                "txn_count": 0, "top_spends": []})
+                                                "txn_count": 0, "top_spends": []},
+                      sections.get("food_sleep"))
     if dry:
         log("dry run — not sending")
         return {"ok": True, "dry": True, "html": body}
