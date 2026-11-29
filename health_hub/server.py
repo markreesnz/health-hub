@@ -4239,10 +4239,24 @@ def cut_status(today: date = None) -> dict:
 
     # ---- nutrition from Apple Health --------------------------------------
     mstore = _load_metrics_store()
+    try:
+        fstore = _load_food()
+    except Exception:
+        fstore = {}
 
     def nut(day_iso):
         bucket = metrics_for(day_iso) if day_iso == tiso else mstore.get(day_iso, {})
-        return {k: (_metric_value(k, bucket[k]) if isinstance(bucket.get(k), dict) else None) for k in NUTRI_KEYS}
+        out = {k: (_metric_value(k, bucket[k]) if isinstance(bucket.get(k), dict) else None) for k in NUTRI_KEYS}
+        # The hub's own food log (MacroFactor, itemised, synced every few minutes) is the source of
+        # truth for intake. Apple Health totals arrive via Health Auto Export in pieces and can hold
+        # only part of a day, which made fully logged days look unlogged and dragged the average
+        # down. Fibre isn't in the food log totals, so it stays from Apple Health.
+        rec = fstore.get(day_iso) or {}
+        t = rec.get("totals") or {}
+        if rec.get("items") and t.get("cal"):
+            out.update(kcal_in=t.get("cal"), protein_in=t.get("protein"),
+                       carbs_in=t.get("carbs"), fat_in=t.get("fat"))
+        return out
 
     today_n = nut(tiso)
     has_nutrition = today_n.get("kcal_in") is not None or any(
