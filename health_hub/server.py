@@ -4098,7 +4098,7 @@ CUT_FILE = os.path.join(DATA, "cut.json")
 CUT_DEFAULTS = {
     # 26 Nov: new MacroFactor coached program at ~1%/week — plan line restarts from that day's trend.
     "start_date": "2026-11-26", "start_weight": 110.9, "goal_weight": 100.0,
-    "rate_pct_wk": 1.0, "kcal": 1986, "kcal_floor": 1850, "protein": 199, "protein_floor": 170,
+    "rate_pct_wk": 1.0, "kcal": 1986, "kcal_floor": 1850, "protein": 199, "protein_floor": 185,
     "fat": 88, "carbs": 98, "fibre": 30, "waist_start": 104.0, "waist_goal": 98.0,
     "sleep_goal_h": 7.0, "logged_min_kcal": 800,
 }
@@ -4124,7 +4124,12 @@ def _cut_save(store: dict):
 
 def cut_settings(store: dict = None) -> dict:
     store = _cut_load() if store is None else store
-    return {**CUT_DEFAULTS, **(store.get("settings") or {})}
+    st = dict(store.get("settings") or {})
+    # 30 Nov 2026: the floor moved 170 → 185 g (bottom of 2.3–3.1 g/kg lean mass on an aggressive
+    # cut). A 170 saved from the Targets form was the old default, not a choice — follow the new one.
+    if st.get("protein_floor") == 170:
+        st.pop("protein_floor")
+    return {**CUT_DEFAULTS, **st}
 
 
 def _sync_food_targets(s: dict = None):

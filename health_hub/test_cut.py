@@ -107,6 +107,12 @@ class CutStatusTests(unittest.TestCase):
         self.assertEqual(row["protein"], 160)
         self.assertEqual(next(x for x in c["scorecard"] if x["key"] == "logged")["value"], "5/7")
 
+    def test_old_saved_170_floor_follows_new_default(self):
+        server.cut_update_settings({"protein_floor": 170})
+        self.assertEqual(server.cut_settings()["protein_floor"], 185)
+        server.cut_update_settings({"protein_floor": 180})
+        self.assertEqual(server.cut_settings()["protein_floor"], 180)
+
     def test_bad_waist_rejected(self):
         with self.assertRaises(ValueError):
             server.cut_log_waist(20)
