@@ -3220,33 +3220,36 @@
     document.getElementById('emptyHistory').style.display = snaps.length === 0 ? '' : 'none';
     document.getElementById('chartHistory').style.display = snaps.length === 0 ? 'none' : '';
     if (snaps.length > 0) {
-      const lbls = snaps.map(s => s.date);
-      const b1s = snaps.map(s => (s.b1_float||0)+(s.b1_td6||0)+(s.b1_td12||0));
-      const b2s = snaps.map(s => s.b2||0);
-      const b3s = snaps.map(s => s.b3||0);
-      const kss = snaps.map(s => s.ks||0);
-      const totals = snaps.map((_,i) => b1s[i]+b2s[i]+b3s[i]+kss[i]);
+      // One point per week (its last snapshot) plus the latest, so daily readings don't crowd the
+      // chart. Bucket 2 was folded into Bucket 3 in Oct 2026; its history is plotted as part of the
+      // long-term line rather than as a separate series that now sits at zero.
+      const weekly = snaps.filter((s, i) => i === snaps.length - 1 ||
+        Math.floor(parseISO(snaps[i + 1].date) / 6048e5 + 3 / 7) !== Math.floor(parseISO(s.date) / 6048e5 + 3 / 7));
+      const lbls = weekly.map(s => fmtDayMon(s.date));
+      const b1s = weekly.map(s => (s.b1_float||0)+(s.b1_td6||0)+(s.b1_td12||0));
+      const b3s = weekly.map(s => (s.b2||0)+(s.b3||0));
+      const kss = weekly.map(s => s.ks||0);
+      const totals = weekly.map((_,i) => b1s[i]+b3s[i]+kss[i]);
+      const line = (label, data, color, extra) => Object.assign({ label, data, borderColor: color, backgroundColor: 'transparent',
+        tension: 0.2, borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 3 }, extra);
       chartHistory = new Chart(ctxH, {
         type: 'line',
         data: { labels: lbls, datasets: [
-          { label: 'Investable', data: totals, borderColor: '#1f2937', backgroundColor: 'rgba(31,41,55,0.06)', fill: true, tension: 0.25, borderWidth: 2.5, pointRadius: 3 },
-          { label: 'B3 Growth', data: b3s, borderColor: '#2563eb', backgroundColor: 'transparent', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-          { label: 'B2 Balanced', data: b2s, borderColor: '#10b981', backgroundColor: 'transparent', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-          { label: 'B4 KiwiSaver', data: kss, borderColor: '#a855f7', backgroundColor: 'transparent', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-          { label: 'B1 Cash', data: b1s, borderColor: '#f59e0b', backgroundColor: 'transparent', tension: 0.25, borderWidth: 2, pointRadius: 2 },
+          line('Investable', totals, '#1f2937', { backgroundColor: 'rgba(31,41,55,0.06)', fill: true, borderWidth: 2 }),
+          line('B3 Long-term', b3s, '#2563eb'),
+          line('KiwiSaver', kss, '#a855f7'),
+          line('B1 Cash', b1s, '#f59e0b'),
           ...((document.getElementById('showNetWorth') || {}).checked !== false ? [
-            { label: 'Net worth (incl. Nottingham + shares + pre-bucket)',
-              // Use each snapshot's own pre-bucket value (nwExtra) so transfers between pre-bucket
-              // holdings and the buckets don't create artificial jumps. Fall back to current
-              // pre-bucket for legacy snapshots that predate the nwExtra field.
-              data: totals.map((v,i) => v + (snaps[i].nwExtra != null ? snaps[i].nwExtra : snapshotNwExtra())),
-              borderColor: '#dc2626', borderDash: [6,4], backgroundColor: 'transparent', tension: 0.25, borderWidth: 2, pointRadius: 0 }
+            // Each snapshot's own pre-bucket value (nwExtra) avoids artificial jumps when money moves
+            // between pre-bucket holdings and the buckets; legacy snapshots fall back to today's.
+            line('Net worth', totals.map((v,i) => v + (weekly[i].nwExtra != null ? weekly[i].nwExtra : snapshotNwExtra())),
+              '#dc2626', { borderDash: [6,4] })
           ] : [])
         ]},
         options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-          plugins: { legend: { position: 'bottom', labels: { font: { size: 12 }, boxWidth: 12, padding: 10 } },
-            tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmt(c.parsed.y) } } },
-          scales: { y: { ticks: { callback: v => fmtCompact(v), font: { size: 11 } }, grid: { color: '#f3f4f6' } }, x: { ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }, grid: { display: false } } }
+          plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, boxWidth: 10, boxHeight: 2, padding: 8 } },
+            tooltip: { callbacks: { title: items => weekly[items[0].dataIndex].date, label: c => c.dataset.label + ': ' + fmt(c.parsed.y) } } },
+          scales: { y: { ticks: { callback: v => fmtCompact(v), font: { size: 10 }, maxTicksLimit: 6 }, grid: { color: '#f3f4f6' } }, x: { ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 }, grid: { display: false } } }
         }
       });
     }
@@ -4158,7 +4161,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.16'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.17'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

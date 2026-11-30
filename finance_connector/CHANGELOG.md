@@ -1,3 +1,7 @@
+## 1.0.5
+
+- Verify Finance 2.0.17. The app change is limited to how the Balance history chart is drawn; data, spending, sync and save paths are unchanged.
+
 ## 1.0.3
 
 - Verify Finance 2.0.15 (the app's code changed, so summaries and refresh were refusing to run). Reviewed against the app diff: the only behaviour changes are the removed expected-receipt holding and the in-transit transfer; spending groups, pooled discretionary, sync and save paths are unchanged.

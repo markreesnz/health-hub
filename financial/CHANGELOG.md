@@ -1,3 +1,7 @@
+## 2.0.17
+
+- Declutter the Balance history chart: one point per week instead of every daily reading, no point markers, thinner lines and a smaller legend. Bucket 2's history is plotted as part of the Bucket 3 long-term line, since B2 was folded into B3 in Oct 2026, so the zero B2 line and the September switch jumps are gone. Tap the chart for the values on any week.
+
 ## 2.0.16
 
 - Clear the $100,000 transfer to Simplicity Balanced as arrived (confirmed 30 Nov 2026). Arrival was inferred from Balanced rising by about $100,000, but its unit price fell while the money landed, so about $41,000 stayed "in transit" and was counted twice in Bucket 3.
