@@ -1,3 +1,7 @@
+## 1.0.11
+
+- Verify Finance 2.0.23 (Budget tracker panel and chart animation; no data or calculation changes).
+
 ## 1.0.10
 
 - Verify Finance 2.0.22 (the Family commitments card moved to its own tab; no data or calculation changes).

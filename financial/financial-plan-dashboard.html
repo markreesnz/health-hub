@@ -226,6 +226,24 @@
   .sa-heading { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text4); font-weight: 600; margin: 14px 0 4px; }
   .sa-change { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border3,#eef0f3); font-size: 13px; }
   .sa-change .pill { white-space: nowrap; }
+  .bt-row { padding: 8px 0; border-top: 1px solid var(--border3,#eef0f3); cursor: default; }
+  .bt-row:first-child { border-top: none; padding-top: 2px; }
+  .bt-row[data-cat] { cursor: pointer; }
+  .bt-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+  .bt-name { font-weight: 600; }
+  .bt-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bt-amt .muted, .bt-sub { color: var(--text4); font-weight: normal; }
+  .bt-line { display: flex; align-items: flex-end; gap: 10px; margin-top: 5px; }
+  .bt-bar { position: relative; flex: 1; height: 10px; background: var(--border3,#eef0f3); border-radius: 5px; overflow: hidden; align-self: center; }
+  .bt-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: #10b981; }
+  .bt-fill.amber { background: #f59e0b; } .bt-fill.red { background: #ef4444; }
+  .bt-pace { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); opacity: 0.5; }
+  .bt-spark { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 24px; flex: none; }
+  .bt-spark span { width: 6px; border-radius: 1px; background: #10b981; }
+  .bt-spark span.amber { background: #f59e0b; } .bt-spark span.red { background: #ef4444; }
+  .bt-spark i { position: absolute; left: -2px; right: -2px; bottom: 16px; border-top: 1px dashed var(--text4); }
+  .bt-sub { font-size: 11.5px; margin-top: 4px; }
+  .bt-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text4); font-weight: 600; margin: 12px 0 2px; }
   .panel-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
   .panel-head { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
   .sub-inline { font-weight: normal; font-size: 11px; color: var(--text4); margin-left: 6px; }
@@ -720,6 +738,12 @@
     </div>
 
     <!-- Payday distribution: fixed amounts to move the day salary lands, then leave for the fortnight -->
+    <!-- Budget tracker: key categories this fortnight + recent trend, monthly/yearly items -->
+    <div class="panel-box" style="margin-bottom: 16px;">
+      <div class="panel-head">Budget tracker <span class="sub-inline" id="btLabel"></span></div>
+      <div id="budgetTracker"></div>
+    </div>
+
     <div id="paydayPlan" style="margin-bottom: 20px;"></div>
 
     <!-- Recent activity feed + current-month category breakdown -->
@@ -985,7 +1009,7 @@
       </div>
     </div>
 
-    <p class="sub-inline">Finance 2.0.22</p>
+    <p class="sub-inline">Finance 2.0.23</p>
   </div><!-- /settings pane -->
   </div><!-- /appContent -->
 

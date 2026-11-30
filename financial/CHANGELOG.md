@@ -1,3 +1,8 @@
+## 2.0.23
+
+- New Budget tracker on the Spending tab. Discretionary (pooled), Groceries, Family payments, Health and Fuel each show this fortnight against budget (with an even-pace marker for day-to-day spending), what's left, the average of the last six fortnights, and six small bars for those fortnights against a dashed budget line. Subscriptions are tracked for the month and Home & garden and Travel for the year to date. Tap a row to see its transactions.
+- Charts animate only on their first draw. A page load renders several times (cached data, the server copy, each bank-sync pass), which made the Balance history graph redraw repeatedly.
+
 ## 2.0.22
 
 - Move the Family commitments card to its own Family tab, between Plan and Settings.

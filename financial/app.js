@@ -969,6 +969,7 @@
     safeCall('renderIncome', renderIncome);
     safeCall('renderForecast', renderForecast);
     safeCall('renderStatusStrip', renderStatusStrip);
+    safeCall('renderBudgetTracker', renderBudgetTracker);
     safeCall('renderRecentActivity', renderRecentActivity);
     safeCall('renderWhereItGoes', renderWhereItGoes);
     safeCall('renderAccountBudgets', renderAccountBudgets);
@@ -1431,6 +1432,92 @@
       spent += -t.amount;   // refunds reduce the pool's spend
     });
     return { cats, budget, spent };
+  }
+
+  // Budget tracker: key categories this fortnight against budget (with an even-pace marker for
+  // day-to-day spending) and the last six fortnights as small bars against today's budget; then
+  // monthly and yearly budgets against their own period to date.
+  const TRACK_FN = ['Groceries', 'Family payments', 'Health', 'Fuel'];
+  const TRACK_PACED = new Set(['Groceries', 'Fuel']);
+  const TRACK_PERIOD = ['Subscriptions', 'Home & garden', 'Travel'];
+  function isoShift(iso, days) {
+    const d = parseISO(iso); d.setDate(d.getDate() + days);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function netSpend(cats, startISO, endISO) {
+    let spent = 0;
+    (state.transactions || []).forEach(t => {
+      if (!cats.has(t.category) || t.excluded || t.date < startISO || t.date > endISO) return;
+      spent += -t.amount;   // refunds reduce spend
+    });
+    return Math.max(0, spent);
+  }
+  function renderBudgetTracker() {
+    const wrap = document.getElementById('budgetTracker');
+    if (!wrap) return;
+    const { fnStartISO, fnDayIndex } = currentFortnight();
+    const today = todayISO();
+    const day = Math.min(14, Math.max(1, fnDayIndex));
+    setText('btLabel', 'day ' + day + '/14 · bars: last 6 fortnights');
+    const grade = (spent, budget, frac, paced) => spent > budget * 1.005 ? 'red'
+      : paced && spent > budget * frac * 1.02 ? 'amber' : 'green';
+    const barHtml = (spent, budget, frac, paced, cls) =>
+      '<div class="bt-bar"><div class="bt-fill ' + (cls === 'green' ? '' : cls) + '" style="width:' + Math.min(100, spent / budget * 100) + '%"></div>' +
+      (paced ? '<div class="bt-pace" style="left:' + Math.min(100, frac * 100) + '%"></div>' : '') + '</div>';
+    const pool = discretionaryPool(fnStartISO, today);
+    const rows = [];
+    if (pool.budget > 0) rows.push({ label: 'Discretionary', cats: pool.cats, budget: pool.budget, paced: true });
+    TRACK_FN.forEach(cat => {
+      if (pool.cats.has(cat)) return;
+      const budget = categoryFnBudget(cat, fnStartISO);
+      if (budget > 0) rows.push({ label: cat, cats: new Set([cat]), budget, paced: TRACK_PACED.has(cat), cat });
+    });
+    let html = rows.map(r => {
+      const spent = netSpend(r.cats, fnStartISO, today);
+      const cls = grade(spent, r.budget, day / 14, r.paced);
+      const hist = [6, 5, 4, 3, 2, 1].map(k => {
+        const start = isoShift(fnStartISO, -14 * k);
+        return netSpend(r.cats, start, isoShift(start, 13));
+      });
+      const avg = hist.reduce((a, b) => a + b, 0) / hist.length;
+      const spark = '<div class="bt-spark" title="Last 6 fortnights: ' + hist.map(v => fmt(v)).join(', ') + ' (dashed line = budget)">' +
+        hist.map(v => { const ratio = v / r.budget;
+          return '<span class="' + (ratio > 1.1 ? 'red' : ratio > 1 ? 'amber' : '') + '" style="height:' + Math.max(1, Math.min(1.5, ratio) / 1.5 * 24) + 'px"></span>'; }).join('') +
+        '<i></i></div>';
+      const left = r.budget - spent;
+      const status = cls === 'red' ? fmt(-left) + ' over' : fmt(left) + ' left' + (r.paced ? (cls === 'amber' ? ' · ahead of pace' : ' · on pace') : '');
+      return '<div class="bt-row"' + (r.cat ? ' data-cat="' + escapeHtml(r.cat) + '" data-filter="fortnight"' : '') + '>' +
+        '<div class="bt-head"><span class="bt-name">' + escapeHtml(r.label) + '</span><span class="bt-amt">' + fmt(spent) + ' <span class="muted">/ ' + fmt(r.budget) + '</span></span></div>' +
+        '<div class="bt-line">' + barHtml(spent, r.budget, day / 14, r.paced, cls) + spark + '</div>' +
+        '<div class="bt-sub">' + status + ' · 6-fortnight avg ' + fmt(avg) + '</div></div>';
+    }).join('');
+
+    // Monthly and yearly budgets, measured against their own period to date.
+    const PPY = { fortnight: 26, month: 12, quarter: 4, year: 1 };
+    const now = parseISO(today);
+    const periodRows = TRACK_PERIOD.map(cat => {
+      const o = (state.categoryAnnualForecast || {})[cat];
+      if (o == null) return '';
+      const shape = typeof o === 'number' ? { amount: o, period: 'year' } : { amount: +o.amount || 0, period: o.period || 'year' };
+      const annual = shape.amount * (PPY[shape.period] || 1);
+      if (annual <= 0) return '';
+      const monthly = shape.period === 'month' || shape.period === 'fortnight';
+      const start = monthly ? today.slice(0, 8) + '01' : today.slice(0, 5) + '01-01';
+      const budget = monthly ? annual / 12 : annual;
+      const frac = monthly ? now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+        : (now - parseISO(start) + 86400000) / (365 * 86400000);
+      const spent = netSpend(new Set([cat]), start, today);
+      const cls = grade(spent, budget, frac, true);
+      const label = monthly ? 'this month' : today.slice(0, 4) + ' to date';
+      return '<div class="bt-row" data-cat="' + escapeHtml(cat) + '" data-filter="' + (monthly ? 'month' : 'ytd') + '">' +
+        '<div class="bt-head"><span class="bt-name">' + escapeHtml(cat) + ' <span class="bt-sub" style="font-weight:normal">' + label + '</span></span><span class="bt-amt">' + fmt(spent) + ' <span class="muted">/ ' + fmt(budget) + '</span></span></div>' +
+        '<div class="bt-line">' + barHtml(spent, budget, frac, true, cls) + '</div>' +
+        '<div class="bt-sub">' + (cls === 'red' ? fmt(spent - budget) + ' over' : fmt(budget - spent) + ' left' + (cls === 'amber' ? ' · ahead of pace' : ' · on pace')) + '</div></div>';
+    }).join('');
+    if (periodRows) html += '<div class="bt-section">Monthly and yearly</div>' + periodRows;
+    wrap.innerHTML = html || '<div class="tx-empty">Set budgets to track categories here.</div>';
+    wrap.querySelectorAll('.bt-row[data-cat]').forEach(row => row.addEventListener('click', () =>
+      openTxPanel({ cat: row.dataset.cat, filter: row.dataset.filter })));
   }
 
   // Status strip: the Living Well hero card, anchored to the pay-aligned
@@ -4159,7 +4246,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.22'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.23'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
