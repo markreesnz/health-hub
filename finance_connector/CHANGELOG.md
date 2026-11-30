@@ -1,3 +1,7 @@
+## 1.0.6
+
+- Verify Finance 2.0.18. The app change only removes the Copy current numbers button; data, spending, sync and save paths are unchanged.
+
 ## 1.0.5
 
 - Verify Finance 2.0.17. The app change is limited to how the Balance history chart is drawn; data, spending, sync and save paths are unchanged.
