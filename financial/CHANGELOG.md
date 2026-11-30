@@ -1,3 +1,7 @@
+## 2.0.24
+
+- Remove the separate Discretionary card from the top of the Spending tab; the Budget tracker's Discretionary row shows the same pool with its pace marker and trend.
+
 ## 2.0.23
 
 - New Budget tracker on the Spending tab. Discretionary (pooled), Groceries, Family payments, Health and Fuel each show this fortnight against budget (with an even-pace marker for day-to-day spending), what's left, the average of the last six fortnights, and six small bars for those fortnights against a dashed budget line. Subscriptions are tracked for the month and Home & garden and Travel for the year to date. Tap a row to see its transactions.

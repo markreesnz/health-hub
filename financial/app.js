@@ -1590,29 +1590,6 @@
         fmt(drawn) + ' of ' + fmt(fn) + ' spent' + (paceTxt ? ' · ' + paceTxt : '') +
         (splitTxt ? ' · ' + splitTxt : '') + '</div>';
 
-    // --- Discretionary pool: evenly paced, no fixed debits to front-load ---
-    const discCard = document.getElementById('stDiscCard');
-    if (discCard) {
-      const pool = discretionaryPool(fnStartISO, todayStr);
-      discCard.hidden = pool.budget <= 0;
-      if (pool.budget > 0) {
-        const dExpected = pool.budget * day / 14;
-        const dCls = pool.spent <= dExpected * 1.02 ? 'green' : pool.spent <= pool.budget ? 'amber' : 'red';
-        const dFill = dCls === 'red' ? '#ef4444' : dCls === 'amber' ? '#f59e0b' : '#10b981';
-        const dPace = dCls === 'green' ? 'on pace' : dCls === 'amber' ? 'ahead of pace' : 'over budget';
-        discCard.className = 'status-card ' + dCls;
-        discCard.title = [...pool.cats].join(', ');
-        discCard.innerHTML =
-          '<div class="label">Discretionary · day ' + day + '/14 · pooled</div>' +
-          '<div class="value">' + fmt(pool.budget - pool.spent) + ' <span style="font-size:13px; font-weight:normal; color:var(--text4);">left</span></div>' +
-          '<div class="bar">' +
-            '<div style="position:absolute; left:0; top:0; bottom:0; width:' + Math.min(100, Math.max(0, pool.spent / pool.budget * 100)) + '%; background:' + dFill + '; border-radius:5px;"></div>' +
-            '<div style="position:absolute; top:0; bottom:0; left:' + Math.min(100, dExpected / pool.budget * 100) + '%; width:2px; background:var(--text); opacity:0.5;" title="Even-pace marker for day ' + day + '"></div>' +
-          '</div>' +
-          '<div class="sub">' + fmt(pool.spent) + ' of ' + fmt(pool.budget) + ' spent · ' + dPace + '</div>';
-      }
-    }
-
     // --- Subtle Savings line (sits beside the Accruals line) ---
     const savSubtle = document.getElementById('savingsSubtle');
     if (savSubtle) {
@@ -4246,7 +4223,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.23'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.24'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

@@ -1,3 +1,7 @@
+## 1.0.12
+
+- Verify Finance 2.0.24 (removes a duplicate card; no data or calculation changes).
+
 ## 1.0.11
 
 - Verify Finance 2.0.23 (Budget tracker panel and chart animation; no data or calculation changes).
