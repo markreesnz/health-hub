@@ -1,5 +1,6 @@
 ## 1.0.7
 
+- Fix the add-on version, which had stayed at 1.0.3 through releases 1.0.4 to 1.0.6, so Home Assistant never offered those updates.
 - Verify Finance 2.0.19. The app change only delays background redraws while a dropdown or field is in use; data, spending, sync and save paths are unchanged.
 
 ## 1.0.6
@@ -9,6 +10,10 @@
 ## 1.0.5
 
 - Verify Finance 2.0.17. The app change is limited to how the Balance history chart is drawn; data, spending, sync and save paths are unchanged.
+
+## 1.0.4
+
+- Verify Finance 2.0.16. The app changes only how a transfer to Simplicity in transit is shown and cleared; spending, budgets, sync and save paths are unchanged.
 
 ## 1.0.3
 
