@@ -1,3 +1,8 @@
+## 2.0.16
+
+- Clear the $100,000 transfer to Simplicity Balanced as arrived (confirmed 30 Nov 2026). Arrival was inferred from Balanced rising by about $100,000, but its unit price fell while the money landed, so about $41,000 stayed "in transit" and was counted twice in Bucket 3.
+- Show money in transit on its own Bucket 3 line with an Arrived button, so a transfer can be cleared when it has landed even if a price move hides the arrival.
+
 ## 2.0.15
 
 - Remove the pre-bucket expected-receipt holding everywhere it appeared: the Holdings table row, the plan and net-worth totals, the allocation bar, the Plan snapshots' net-worth extra, the manual-holdings editor and the copied numbers. A one-time migration drops the stored value.

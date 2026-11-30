@@ -250,5 +250,13 @@
       }
       s.migrations.receipt_paid_nov2026 = true;
     }
+    // 30 Nov 2026: Mark confirmed both $50,000 lots reached Balanced. Its unit price fell while they
+    // landed, so the rise-based check still showed ~$41k in transit and counted it twice. Clear
+    // only that transfer; any other pending transfer is left alone.
+    if (!s.migrations.transit_landed_nov2026) {
+      const p = s.b2_pending;
+      if (p && +p.amount === 100000 && Math.abs((+p.baseline||0) - 3319417.81) < 1) s.b2_pending = null;
+      s.migrations.transit_landed_nov2026 = true;
+    }
     return s;
   }

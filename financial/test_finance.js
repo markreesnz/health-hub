@@ -154,6 +154,13 @@ test('paid receipt migration adds to an existing transfer and never invents one 
   const none={...initial(),schemaVersion:1,b2_balance:10,migrations:{}};
   assert.equal(migrations().applyMigrations(clone(none)).b2_pending,undefined);
 });
+test('the confirmed Nov 2026 transfer is cleared once; other pending transfers are kept', () => {
+  const landed={...initial(),schemaVersion:1,b2_balance:3377984.69,b2_pending:{amount:100000,baseline:3319417.8119519996},migrations:{receipt_paid_nov2026:true}};
+  const result=migrations().applyMigrations(clone(landed));
+  assert.equal(result.b2_pending,null); assert.equal(result.migrations.transit_landed_nov2026,true);
+  const other={...initial(),schemaVersion:1,b2_pending:{amount:100000,baseline:3000000},migrations:{receipt_paid_nov2026:true}};
+  assert.deepEqual(migrations().applyMigrations(clone(other)).b2_pending,{amount:100000,baseline:3000000});
+});
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);
   const state=initial();state.b1_td6=0;state.b1_td12=0;

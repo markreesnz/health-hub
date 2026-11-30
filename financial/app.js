@@ -789,8 +789,11 @@
       if (t.switchInTransit > 0) setText('b3TransitAmt', fmt(t.switchInTransit));
     }
     const b3Pct = Math.min(100, (t.b3 / (TARGETS.b2 + TARGETS.b3)) * 100);
-    { const el = document.getElementById('b3ConservativeRow'); if (el) el.style.display = t.bridgeVehicles > 0 ? '' : 'none';
-      setText('b3ConservativeAmt', fmt(t.bridgeVehicles)); }
+    { const held = t.bridgeVehicles - t.b2_pending;
+      const el = document.getElementById('b3ConservativeRow'); if (el) el.style.display = held > 0 ? '' : 'none';
+      setText('b3ConservativeAmt', fmt(held));
+      const pend = document.getElementById('b3PendingRow'); if (pend) pend.style.display = t.b2_pending > 0 ? '' : 'none';
+      setText('b3PendingAmt', fmt(t.b2_pending)); }
     const b3Bar = document.getElementById('b3Bar');
     b3Bar.style.width = b3Pct + '%';
     b3Bar.className = 'fill';
@@ -4155,7 +4158,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.15'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.16'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4224,6 +4227,12 @@
   on('conflictRemote', 'click', () => { exportBackup(); syncClient.resolve('remote'); });
   on('conflictLocal', 'click', () => syncClient.resolve('local'));
   on('openManualEditor', 'click', openManualEditor);
+  // Arrival is inferred from Balanced rising, which a falling unit price can hide; the person who
+  // made the transfer can confirm it landed so it stops being counted twice.
+  on('b3PendingArrived', 'click', () => {
+    if (!state.b2_pending || !confirm('Has the transfer fully arrived in Simplicity? It will stop being counted as in transit.')) return;
+    state.b2_pending = null; saveState(); render();
+  });
   on('saveManualHoldings', 'click', saveManualHoldings);
   on('cancelManualHoldings', 'click', () => document.getElementById('manualDialog').close());
   on('openTransactions', 'click', () => openTxPanel({filter:'all', type:'all'}));
