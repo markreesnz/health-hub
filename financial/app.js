@@ -685,7 +685,24 @@
     }
   });
 
+  // Background refreshes (bank sync passes, server updates) must not rebuild the page under an
+  // open dropdown or a half-typed field: on iPhone that closes the picker before an option can be
+  // chosen. Wait until the control loses focus, then render once. User actions call render().
+  let _renderWaitsOn = null;
+  function backgroundRender() {
+    const a = document.activeElement;
+    if (a && a.isConnected && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName)) {
+      if (_renderWaitsOn !== a) {
+        _renderWaitsOn = a;
+        a.addEventListener('blur', () => { if (_renderWaitsOn === a) { _renderWaitsOn = null; setTimeout(render, 0); } }, { once: true });
+      }
+      return;
+    }
+    render();
+  }
+
   function render() {
+    _renderWaitsOn = null;
     currentForecast = FinanceCalculations.forecast(state, CATEGORIES, TARGETS.targetSpend, baselineISO(), todayISO());
     renderManualStatus();
     { const el = document.getElementById('titleDate');
@@ -1537,8 +1554,10 @@
       btn.replaceWith(sel);
       sel.focus();
       sel.addEventListener('change', () => {
-        t.category = sel.value;
-        if (t.payee && sel.value !== 'Reimbursable') state.payeeOverrides[payeeKey(t.payee)] = sel.value;
+        // Look the transaction up now: a background sync while the picker was open replaces state.
+        const cur = (state.transactions || []).find(x => x.id === btn.dataset.id); if (!cur) return;
+        cur.category = sel.value;
+        if (cur.payee && sel.value !== 'Reimbursable') state.payeeOverrides[payeeKey(cur.payee)] = sel.value;
         saveState(); render();
       });
       sel.addEventListener('blur', () => safeCall('renderRecentActivity', renderRecentActivity));
@@ -3838,7 +3857,7 @@
     const snap = { date: today, b1_float: +state.b1_float||0, b1_td6: +state.b1_td6||0, b1_td12: +state.b1_td12||0, b2: totalsFromState().b2, b3: totalsFromState().b3, ks: +state.ks_balance||0, nwExtra: snapshotNwExtra() };
     state.snapshots = (state.snapshots||[]).filter(s => s.date !== today);
     if (!(state.deletedSnapshotDates || []).includes(today)) state.snapshots.push(snap);
-    saveState(); render();
+    saveState(); backgroundRender();
   }
 
   // (doForceRefresh / doAkahuSync removed — consolidated into runSync, the single sync path.)
@@ -3892,7 +3911,7 @@
       const sources = [...new Set(state.transactions.filter(t => t.importedAt === importDate).map(t => t.source).filter(Boolean))];
       sources.forEach(s => { if (!state.sources.includes(s)) state.sources.push(s); });
       state.lastImport = { date: importDate, count: added, source: 'Akahu' };
-      saveState(); render();
+      saveState(); backgroundRender();
     }
     return added;
   }
@@ -4032,7 +4051,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.18'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.19'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4076,7 +4095,7 @@
       state = cleanState(applyMigrations(mergeWithDefaults(incoming)));
       document.getElementById('appContent').inert = false;
       document.getElementById('syncConflict').hidden = true;
-      render();
+      backgroundRender();
       if (JSON.stringify(state) !== before) saveState();
     },
     onEmpty: () => {
@@ -4127,7 +4146,7 @@
           state.snapshots.push(snap); dates.add(snap.date); added = true;
         }
       }
-      if (added) { saveState(); render(); }
+      if (added) { saveState(); backgroundRender(); }
     } catch (_) {}
   }
   syncFromServer().then(async ok => { if (ok) { await mergeAutoSnapshots(); runSync(); } });

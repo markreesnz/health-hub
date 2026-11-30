@@ -1,3 +1,8 @@
+## 2.0.19
+
+- Fix category dropdowns closing before you can choose. For about 90 seconds after opening, the bank-sync passes and server updates redrew the whole page, removing any open dropdown. Background redraws now wait until the dropdown or text field loses focus.
+- Fix a category chosen from Recent activity being lost when a background sync arrived while the dropdown was open.
+
 ## 2.0.18
 
 - Remove the Copy current numbers button and the snapshot it built.

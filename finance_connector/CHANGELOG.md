@@ -1,3 +1,7 @@
+## 1.0.7
+
+- Verify Finance 2.0.19. The app change only delays background redraws while a dropdown or field is in use; data, spending, sync and save paths are unchanged.
+
 ## 1.0.6
 
 - Verify Finance 2.0.18. The app changes only remove the Copy current numbers button and lay out the Spending headroom labels; data, spending, sync and save paths are unchanged.
