@@ -499,6 +499,7 @@
     <div style="display:flex;">
       <button class="tab active" data-tab="spending">Spending</button>
       <button class="tab" data-tab="plan">Plan <span class="pill gray" id="tabPlanPill"></span></button>
+      <button class="tab" data-tab="family">Family</button>
       <button class="tab" data-tab="settings">Settings</button>
     </div>
   </div>
@@ -540,13 +541,6 @@
         <tbody id="netWorthBreakdown"></tbody>
         <tfoot id="netWorthFoot"></tfoot>
       </table></div>
-    </div>
-
-    <!-- Family commitments: set-aside from the Gentrack sale + scheduled budget changes -->
-    <div class="panel" id="commitmentsPanel" style="margin-bottom: 14px;">
-      <h3 style="margin: 0 0 8px; font-size: 14px; font-weight: 600;">Family commitments</h3>
-      <div id="setAsideBody"></div>
-      <div id="budgetChangesBody"></div>
     </div>
 
     <!-- Balance history chart (full width) -->
@@ -908,6 +902,18 @@
   </div><!-- /spending pane -->
 
   <!-- ============================================================ -->
+  <!-- ===================== FAMILY TAB =========================== -->
+  <!-- ============================================================ -->
+  <!-- Family commitments: set-aside from the Gentrack sale + scheduled budget changes -->
+  <div class="tab-pane" data-pane="family">
+    <div class="panel" id="commitmentsPanel" style="margin-bottom: 14px;">
+      <h3 style="margin: 0 0 8px; font-size: 14px; font-weight: 600;">Family commitments</h3>
+      <div id="setAsideBody"></div>
+      <div id="budgetChangesBody"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
   <!-- ==================== SETTINGS TAB ========================== -->
   <!-- ============================================================ -->
   <div class="tab-pane" data-pane="settings">
@@ -979,7 +985,7 @@
       </div>
     </div>
 
-    <p class="sub-inline">Finance 2.0.21</p>
+    <p class="sub-inline">Finance 2.0.22</p>
   </div><!-- /settings pane -->
   </div><!-- /appContent -->
 

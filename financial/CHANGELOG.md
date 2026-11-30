@@ -1,3 +1,7 @@
+## 2.0.22
+
+- Move the Family commitments card to its own Family tab, between Plan and Settings.
+
 ## 2.0.21
 
 - New Family commitments card on the Plan tab. It shows the $83,350 set aside from the Gentrack sale (Felix's fees, Isobel's Marsden fees, child support to Sarah and the dog contribution) as planned only, with a "Gentrack paid — fund set-aside" button. Once funded, it counts down by schedule, and what is still to pay is kept out of the drawdown capital used for the headroom and draw rate.

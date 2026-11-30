@@ -1,3 +1,7 @@
+## 1.0.10
+
+- Verify Finance 2.0.22 (the Family commitments card moved to its own tab; no data or calculation changes).
+
 ## 1.0.9
 
 - Verify Finance 2.0.21. The app adds the Family commitments card and scheduled budget changes; transactions, spending and save paths are unchanged.
