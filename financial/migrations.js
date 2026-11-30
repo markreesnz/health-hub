@@ -264,5 +264,24 @@
       if (Array.isArray(s.discretionaryCats)) s.discretionaryCats = s.discretionaryCats.filter(c => c !== 'Groceries');
       s.migrations.groceries_out_of_pool_nov2026 = true;
     }
+    // 30 Nov 2026: family commitments from the separation agreement, set aside from the Gentrack
+    // sale, plus the budget changes that follow. Nothing here counts until Mark marks the set-aside
+    // funded in the app; the Sarah budget change also waits for that.
+    if (!s.migrations.commitments_nov2026) {
+      if (!s.setAside) s.setAside = {
+        status: 'planned', source: 'Gentrack sale', fundedOn: null, fundedAmount: null,
+        items: [
+          { id: 'felix', label: "Felix's school fees", when: 'late Feb 2027', amount: 9000, schedule: { type: 'once', date: '2027-02-26' } },
+          { id: 'isobel-fees', label: "Isobel's Marsden fees (your 50%)", when: 'each term, 2027–28', amount: 33400, schedule: { type: 'spread', start: '2027-01-01', end: '2028-12-31' } },
+          { id: 'child-support', label: 'Child support to Sarah, $1,500/mo', when: 'monthly, Mar 2027 – Apr 2029', amount: 39000, schedule: { type: 'monthly', start: '2027-03-01', each: 1500, count: 26 } },
+          { id: 'dog', label: 'Dog contribution, $75/mo', when: 'monthly, Mar 2027 – Apr 2029', amount: 1950, schedule: { type: 'monthly', start: '2027-03-01', each: 75, count: 26 } }
+        ]
+      };
+      if (!s.scheduledBudgetChanges) s.scheduledBudgetChanges = [
+        { id: 'felix-stops', category: 'Family payments', amount: 1150, period: 'fortnight', from: '2026-12-30', note: "Felix's payments stop after 16 Dec", requires: null, applied: null },
+        { id: 'sarah-set-aside', category: 'Family payments', amount: 150, period: 'fortnight', from: '2027-02-24', note: 'Child support and dog paid from the set-aside', requires: 'setAsideFunded', applied: null }
+      ];
+      s.migrations.commitments_nov2026 = true;
+    }
     return s;
   }

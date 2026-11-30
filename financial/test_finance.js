@@ -174,6 +174,27 @@ test('the confirmed Nov 2026 transfer is cleared once; other pending transfers a
   const other={...initial(),schemaVersion:1,b2_pending:{amount:100000,baseline:3000000},migrations:{receipt_paid_nov2026:true}};
   assert.deepEqual(migrations().applyMigrations(clone(other)).b2_pending,{amount:100000,baseline:3000000});
 });
+test('family commitments: seeded once, budget changes wait for their date and for funding', () => {
+  const s={...initial(),schemaVersion:1,migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true}};
+  const seeded=migrations().applyMigrations(clone(s));
+  assert.equal(seeded.setAside.status,'planned');
+  assert.equal(seeded.setAside.items.reduce((t,i)=>t+i.amount,0),83350);
+  const src=fs.readFileSync(__dirname+'/app.js','utf8');
+  const grab=name=>{const i=src.indexOf('  function '+name+'(');const j=src.indexOf('\n  }\n',i);assert.ok(i>=0&&j>i,name);return src.slice(i,j+4);};
+  const run=(state,today)=>{const c={state};vm.createContext(c);
+    vm.runInContext('function todayISO(){return '+JSON.stringify(today)+';}function parseISO(s){return new Date(s+"T00:00:00");}function pad2(n){return n<10?"0"+n:""+n;}'+
+      grab('setAsideDrawn')+grab('setAsideRemaining')+grab('applyScheduledBudgets')+';result={changed:applyScheduledBudgets(),remaining:setAsideRemaining()};',c);return c.result;};
+  const st=clone(seeded); st.categoryAnnualForecast={'Family payments':{amount:1267.5,period:'fortnight'}};
+  assert.equal(run(st,'2026-12-29').changed,false);
+  assert.equal(run(st,'2027-03-05').changed,true);
+  assert.equal(st.categoryAnnualForecast['Family payments'].amount,1150);   // Sarah change waits for funding
+  assert.equal(st.scheduledBudgetChanges[1].applied,null);
+  st.setAside.status='funded';
+  const r=run(st,'2027-03-05');
+  assert.equal(st.categoryAnnualForecast['Family payments'].amount,150);
+  // Felix paid, one month of child support + dog, ~2 of 24 months of Isobel's fees
+  assert.ok(r.remaining<83350-9000-1575 && r.remaining>83350-9000-1575-3000, String(r.remaining));
+});
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);
   const state=initial();state.b1_td6=0;state.b1_td12=0;

@@ -702,6 +702,100 @@
     render();
   }
 
+  // ========== Family commitments: set-aside and scheduled budget changes ==========
+  // The set-aside is money committed to agreed family costs. Until it is funded it is only a plan;
+  // once funded, what is still to be paid (by schedule) is kept out of the drawdown capital.
+  function setAsideDrawn(item, todayStr) {
+    const sc = item.schedule || {};
+    if (sc.type === 'once') return sc.date <= todayStr ? item.amount : 0;
+    if (sc.type === 'monthly') {
+      const [y, m] = sc.start.split('-').map(Number);
+      let n = 0;
+      for (let i = 0; i < sc.count; i++) {
+        const d = new Date(y, m - 1 + i, 1);
+        if (d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-01' <= todayStr) n++;
+      }
+      return Math.min(item.amount, n * sc.each);
+    }
+    if (sc.type === 'spread') {
+      const span = parseISO(sc.end) - parseISO(sc.start);
+      const done = Math.min(1, Math.max(0, (parseISO(todayStr) - parseISO(sc.start)) / span));
+      return item.amount * done;
+    }
+    return 0;
+  }
+  function setAsideRemaining() {
+    const sa = state.setAside;
+    if (!sa || sa.status !== 'funded') return 0;
+    const todayStr = todayISO();
+    return (sa.items || []).reduce((sum, it) => sum + Math.max(0, it.amount - setAsideDrawn(it, todayStr)), 0);
+  }
+  // Apply each scheduled budget change once its date has come (and, for the ones tied to the
+  // set-aside, once it is funded). Returns true when a budget changed.
+  function applyScheduledBudgets() {
+    const todayStr = todayISO();
+    let changed = false;
+    (state.scheduledBudgetChanges || []).slice().sort((a, b) => a.from.localeCompare(b.from)).forEach(c => {
+      if (c.applied || c.from > todayStr) return;
+      if (c.requires === 'setAsideFunded' && !(state.setAside && state.setAside.status === 'funded')) return;
+      state.categoryAnnualForecast = state.categoryAnnualForecast || {};
+      state.categoryAnnualForecast[c.category] = { amount: c.amount, period: c.period };
+      c.applied = todayStr;
+      changed = true;
+    });
+    return changed;
+  }
+  function renderCommitments() {
+    const wrap = document.getElementById('setAsideBody');
+    const list = document.getElementById('budgetChangesBody');
+    if (!wrap || !list) return;
+    const sa = state.setAside;
+    const todayStr = todayISO();
+    const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const dm = iso => { const d = parseISO(iso); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); };
+    if (!sa) { wrap.innerHTML = ''; }
+    else {
+      const funded = sa.status === 'funded';
+      const total = (sa.items || []).reduce((s2, it) => s2 + it.amount, 0);
+      const remaining = setAsideRemaining();
+      const t = totalsFromState();
+      let html = '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">' +
+        '<div><div class="sa-total">' + fmt(funded ? remaining : total) + '</div>' +
+          '<div class="sa-sub">' + (funded ? 'still to pay of ' + fmt(total) + ' set aside' : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
+        (funded
+          ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>'
+          : '<span class="pill amber">Waiting for Gentrack</span>') +
+      '</div>';
+      if (funded) {
+        const paidPct = total > 0 ? Math.min(100, (total - remaining) / total * 100) : 0;
+        html += '<div class="sa-bar"><div style="width:' + paidPct + '%"></div></div>' +
+          '<div class="sa-note">Paid out by schedule: ' + fmt(total - remaining) + '. The rest is kept out of your drawdown capital.</div>';
+      } else {
+        html += '<div class="sa-note">Planned only — nothing counts yet. ' +
+          (t.gtVal > 0 ? 'Your Gentrack shares are worth about ' + fmt(t.gtVal) + ' today.' : '') + '</div>';
+      }
+      html += '<table class="sa-items"><tbody>' + (sa.items || []).map(it => {
+        const left = funded ? Math.max(0, it.amount - setAsideDrawn(it, todayStr)) : it.amount;
+        return '<tr><td>' + escapeHtml(it.label) + '<div class="src">' + escapeHtml(it.when) + '</div></td>' +
+          '<td class="num">' + (funded ? fmt(left) + '<div class="src">of ' + fmt(it.amount) + '</div>' : fmt(it.amount)) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+      html += funded
+        ? '<button class="btn sm" id="setAsideUnfund">Undo funding</button>'
+        : '<button class="btn sm primary" id="setAsideFund">Gentrack paid — fund set-aside</button>';
+      wrap.innerHTML = html;
+    }
+    const changes = (state.scheduledBudgetChanges || []).slice().sort((a, b) => a.from.localeCompare(b.from));
+    list.innerHTML = changes.length === 0 ? '' :
+      '<div class="sa-heading">Scheduled budget changes</div>' + changes.map(c => {
+        const waiting = !c.applied && c.requires === 'setAsideFunded' && !(sa && sa.status === 'funded');
+        const pill = c.applied ? '<span class="pill green">Applied ' + dm(c.applied) + '</span>'
+          : waiting ? '<span class="pill amber">' + (c.from <= todayStr ? 'Due — w' : 'W') + 'aits for set-aside</span>'
+          : '<span class="pill gray">From ' + dm(c.from) + '</span>';
+        return '<div class="sa-change"><div><strong>' + escapeHtml(c.category) + ' → ' + fmt(c.amount) + '/' + (c.period === 'fortnight' ? 'fn' : c.period) + '</strong>' +
+          '<div class="src">' + escapeHtml(c.note) + (c.applied ? '' : ' · from ' + dm(c.from)) + '</div></div>' + pill + '</div>';
+      }).join('');
+  }
+
   function render() {
     _renderWaitsOn = null;
     currentForecast = FinanceCalculations.forecast(state, CATEGORIES, TARGETS.targetSpend, baselineISO(), todayISO());
@@ -716,7 +810,8 @@
     renderWestpacAlerts();
     renderSettlement();
     const t = totalsFromState();
-    const preKsPool = t.preKs;
+    // Money set aside for family commitments is spoken for, so it can't fund drawdown.
+    const preKsPool = t.preKs - setAsideRemaining();
     const sustain = preKsPool * TARGETS.drawRate;
     const tgt = TARGETS.targetSpend;
     const buffer = sustain - tgt;
@@ -881,6 +976,7 @@
     safeCall('renderPaydayPlan', renderPaydayPlan);
     safeCall('renderSourcesUI', renderSourcesUI);
     safeCall('renderNetWorth', renderNetWorth);
+    safeCall('renderCommitments', renderCommitments);
     safeCall('renderAllocation', renderAllocation);
     safeCall('renderAmortRules', renderAmortRules);
     safeCall('renderBulkPayees', renderBulkPayees);
@@ -4057,7 +4153,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.20'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.21'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4099,6 +4195,7 @@
     onState: incoming => {
       const before = JSON.stringify(incoming);
       state = cleanState(applyMigrations(mergeWithDefaults(incoming)));
+      applyScheduledBudgets();
       document.getElementById('appContent').inert = false;
       document.getElementById('syncConflict').hidden = true;
       backgroundRender();
@@ -4126,6 +4223,20 @@
   on('conflictRemote', 'click', () => { exportBackup(); syncClient.resolve('remote'); });
   on('conflictLocal', 'click', () => syncClient.resolve('local'));
   on('openManualEditor', 'click', openManualEditor);
+  document.addEventListener('click', e => {
+    const sa = state.setAside;
+    if (!sa) return;
+    if (e.target.id === 'setAsideFund') {
+      const total = (sa.items || []).reduce((s2, it) => s2 + it.amount, 0);
+      if (!confirm('Has the Gentrack sale paid out? This marks ' + fmt(total) + ' as set aside, keeps it out of your drawdown capital and lets the scheduled budget changes go ahead.')) return;
+      sa.status = 'funded'; sa.fundedOn = todayISO(); sa.fundedAmount = total;
+      applyScheduledBudgets(); saveState(); render();
+    } else if (e.target.id === 'setAsideUnfund') {
+      if (!confirm('Mark the set-aside as not funded? Budget changes already applied stay as they are.')) return;
+      sa.status = 'planned'; sa.fundedOn = null; sa.fundedAmount = null;
+      saveState(); render();
+    }
+  });
   // Arrival is inferred from Balanced rising, which a falling unit price can hide; the person who
   // made the transfer can confirm it landed so it stops being counted twice.
   on('b3PendingArrived', 'click', () => {

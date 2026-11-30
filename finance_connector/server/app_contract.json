@@ -1,6 +1,6 @@
 {
-  "app_version": "2.0.20",
-  "app_sha256": "7e5c7f4377f2162be7e9f1c536b201dfcdb312cfa190ae3d80673f911fa68cbd",
+  "app_version": "2.0.21",
+  "app_sha256": "b3cead8563abf3614368f7649ed42a5dd49993282b7457c54f9dcaf5cabf03f0",
   "categories": [
     {
       "name": "Groceries",

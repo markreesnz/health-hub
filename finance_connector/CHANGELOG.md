@@ -1,3 +1,7 @@
+## 1.0.9
+
+- Verify Finance 2.0.21. The app adds the Family commitments card and scheduled budget changes; transactions, spending and save paths are unchanged.
+
 ## 1.0.8
 
 - Verify Finance 2.0.20 and treat School fees as a one-off category, outside core spending, matching the app.

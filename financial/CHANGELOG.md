@@ -1,3 +1,8 @@
+## 2.0.21
+
+- New Family commitments card on the Plan tab. It shows the $83,350 set aside from the Gentrack sale (Felix's fees, Isobel's Marsden fees, child support to Sarah and the dog contribution) as planned only, with a "Gentrack paid — fund set-aside" button. Once funded, it counts down by schedule, and what is still to pay is kept out of the drawdown capital used for the headroom and draw rate.
+- Scheduled budget changes, applied by the app when due: Family payments to $1,150/fn from 30 Dec 2026 (Felix stops), and to $150/fn from 24 Feb 2027, which also waits until the set-aside is funded.
+
 ## 2.0.20
 
 - The yearly Spending figure (Plan headroom, draw rate and the run-rate line) now counts each budgeted category at its budget for a year, plus actual pace for unbudgeted categories. It used to take the higher of spending since the 1 May baseline or the full-year budget, which mixed part-year actuals with full-year budgets and kept old overspending in the forward view. The budgets table column is now "Per year".
