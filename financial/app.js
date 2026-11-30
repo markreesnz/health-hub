@@ -745,11 +745,22 @@
         bar.innerHTML = inner;
       }
       if (ticks) {
-        ticks.innerHTML = draws.map(d => {
-          const x = Math.min(98, d.amt / scale * 100);
-          return '<span style="position:absolute; left:' + x + '%; transform:translateX(-50%); font-size:9px; color:' + d.col + '; white-space:nowrap;">' + d.lbl + '</span>';
-        }).join('') +
-        '<span style="position:absolute; left:' + Math.min(96, projW) + '%; transform:translateX(-50%); font-size:9px; color:#2563eb; white-space:nowrap;">spending</span>';
+        // Labels that would overlap (e.g. spending sitting between the 2.75% and 3.0% markers) drop
+        // to a second row instead of being drawn on top of each other.
+        const width = ticks.clientWidth || 320;
+        const labels = draws.map(d => ({ x: Math.min(98, d.amt / scale * 100), text: d.lbl, col: d.col }))
+          .concat({ x: Math.min(96, projW), text: 'spending', col: '#2563eb' })
+          .sort((a, b) => a.x - b.x);
+        const rowEnds = [];
+        labels.forEach(l => {
+          const half = (l.text.length * 5 + 6) / 2 / width * 100;   // ~5px per 9px glyph, plus a gap
+          l.row = rowEnds.findIndex(end => end <= l.x - half);
+          if (l.row < 0) l.row = rowEnds.length;
+          rowEnds[l.row] = l.x + half;
+        });
+        ticks.style.height = (rowEnds.length * 12 + 1) + 'px';
+        ticks.innerHTML = labels.map(l =>
+          '<span style="position:absolute; top:' + (l.row * 12) + 'px; left:' + l.x + '%; transform:translateX(-50%); font-size:9px; color:' + l.col + '; white-space:nowrap;">' + l.text + '</span>').join('');
       }
       if (legend) {
         legend.innerHTML = 'Spending <strong>' + fmt(proj) + '</strong> · ~$' + Math.round(proj / 26).toLocaleString('en-NZ') + '/fn &nbsp; — &nbsp; sustainable draw: ' +

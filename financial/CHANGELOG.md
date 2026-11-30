@@ -1,6 +1,7 @@
 ## 2.0.18
 
 - Remove the Copy current numbers button and the snapshot it built.
+- Stop the Spending headroom labels overlapping: when spending sits close to a draw-rate marker (for example between 2.75% and 3.0%), the labels move onto extra rows instead of being drawn on top of each other.
 
 ## 2.0.17
 
