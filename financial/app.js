@@ -300,6 +300,7 @@
   state.migrations = state.migrations || {};
   let currentForecast = null;
   let chartCum, chartCat, chartHistory, chartMonthly, chartDow, chartNetWorth, chartKiwiSaver;
+  let _chartsDrawn = false;
   let akahuAccounts = null;
 
   // Clear any stale digest-dismissed flag on every load (Weekly review is always visible now)
@@ -3119,6 +3120,11 @@
 
   // ========== Charts ==========
   function updateCharts() {
+    // A page load renders several times (cached data, the server copy, then each bank-sync pass)
+    // and every render rebuilds the charts. Animate only the first draw so later rebuilds are
+    // instant instead of replaying the animation each time.
+    if (_chartsDrawn && typeof Chart !== 'undefined') Chart.defaults.animation = false;
+    _chartsDrawn = true;
     // Cumulative YTD
     const year = new Date().getFullYear();
     const yStart = new Date(year, 0, 1);
