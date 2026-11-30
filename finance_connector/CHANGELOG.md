@@ -1,3 +1,7 @@
+## 1.0.8
+
+- Verify Finance 2.0.20 and treat School fees as a one-off category, outside core spending, matching the app.
+
 ## 1.0.7
 
 - Fix the add-on version, which had stayed at 1.0.3 through releases 1.0.4 to 1.0.6, so Home Assistant never offered those updates.

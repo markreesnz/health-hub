@@ -1,6 +1,6 @@
 {
-  "app_version": "2.0.19",
-  "app_sha256": "2d7c46689d9b78a40add3d960ee271d2ab7b97097d59befb020e52a889bfb017",
+  "app_version": "2.0.20",
+  "app_sha256": "fc4c1188fb383279e20f34ac1146fab330d905a79ff3cbbeb068fc33864005ed",
   "categories": [
     {
       "name": "Groceries",
@@ -75,7 +75,7 @@
     {
       "name": "School fees",
       "excluded": false,
-      "oneOff": false
+      "oneOff": true
     },
     {
       "name": "Subscriptions",

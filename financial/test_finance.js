@@ -125,6 +125,19 @@ test('lumpy forecast uses annual override while cash dates remain unchanged', ()
   const before=clone(state), result=calc.forecast(state,categories,2000,'2026-01-01','2026-01-10');
   assert.equal(result.totalForecast,1200); assert.deepEqual(state,before);
 });
+test('a budgeted category is forecast at its budget, not at past overspending', () => {
+  const state={transactions:[{date:'2026-01-05',category:'Groceries',amount:-5000}],categoryAnnualForecast:{Groceries:{amount:100,period:'fortnight'}}};
+  const result=calc.forecast(state,categories,2000,'2026-01-01','2026-03-01');
+  assert.equal(result.catRows.find(r=>r.cat==='Groceries').forecastCat,2600);
+  assert.equal(result.totalForecast,2600);
+});
+test('the Nov 2026 reset takes Groceries out of the discretionary pool once', () => {
+  const s={...initial(),schemaVersion:1,discretionaryCats:['Eating out','Groceries','Wine'],migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true}};
+  const result=migrations().applyMigrations(clone(s));
+  assert.deepEqual(result.discretionaryCats,['Eating out','Wine']);
+  result.discretionaryCats.push('Groceries'); migrations().applyMigrations(result);
+  assert.deepEqual(result.discretionaryCats,['Eating out','Wine','Groceries']);
+});
 test('forecast has no stale result after override edits or removal', () => {
   const state={transactions:[],categoryAnnualForecast:{Insurance:1200}};
   assert.equal(calc.forecast(state,categories,2000,'2026-01-01','2026-01-10').totalForecast,1200);

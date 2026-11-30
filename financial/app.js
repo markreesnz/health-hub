@@ -18,7 +18,7 @@
     { name: 'Transport' }, { name: 'Power' }, { name: 'Internet' },
     { name: 'Insurance' }, { name: 'Rates — Nottingham' }, { name: 'Rates — Kensington' }, { name: 'Body corporate' },
     { name: 'Water — Nottingham' }, { name: 'Water — Kensington' },
-    { name: 'Health' }, { name: 'School fees' }, { name: 'Subscriptions' }, { name: 'Books and records' },
+    { name: 'Health' }, { name: 'Subscriptions' }, { name: 'Books and records' },
     { name: 'Personal' }, { name: 'Home & garden' }, { name: 'Travel' },
     { name: 'Family payments' },
     // Giving categories removed Aug 2026 (donations stopped 2026-08-04); historical giving
@@ -26,6 +26,7 @@
     { name: 'Cash/ATM' }, { name: 'Legal fees', oneOff: true }, { name: 'Banking fees' },
     { name: 'Other' },
     { name: 'Renovation', oneOff: true },     // tracked but excluded from core $142K target
+    { name: 'School fees', oneOff: true },    // paid from Savings as a known cost, outside ordinary spending (Nov 2026)
     { name: 'Vehicle', oneOff: true },         // car purchases — one-off capital, excluded from run-rate
     { name: 'Tax', excluded: true },           // PAYE/provisional/terminal — excluded from $142K
     { name: 'Transfer', excluded: true },
@@ -1637,7 +1638,7 @@
       '</div>';
     }
     if (oneOff > 0) {
-      html += '<div style="font-size:11px; color:var(--text4); margin-top:8px;">+ ' + fmt(oneOff) + ' one-off (Renovation / Vehicle / Legal) — excluded from core totals</div>';
+      html += '<div style="font-size:11px; color:var(--text4); margin-top:8px;">+ ' + fmt(oneOff) + ' one-off (Renovation / School fees / Vehicle / Legal) — excluded from core totals</div>';
     }
     wrap.innerHTML = html;
     wrap.querySelectorAll('.wig-row[data-cat]').forEach(row => row.addEventListener('click', () => {
@@ -4051,7 +4052,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.19'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.20'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

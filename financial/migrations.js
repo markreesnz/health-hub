@@ -258,5 +258,11 @@
       if (p && +p.amount === 100000 && Math.abs((+p.baseline||0) - 3319417.81) < 1) s.b2_pending = null;
       s.migrations.transit_landed_nov2026 = true;
     }
+    // 30 Nov 2026 budget reset: Groceries has its own $700/fn budget and the discretionary pool is
+    // $800/fn without it, so take Groceries out of the pool once. Mark can tick it back later.
+    if (!s.migrations.groceries_out_of_pool_nov2026) {
+      if (Array.isArray(s.discretionaryCats)) s.discretionaryCats = s.discretionaryCats.filter(c => c !== 'Groceries');
+      s.migrations.groceries_out_of_pool_nov2026 = true;
+    }
     return s;
   }

@@ -22,12 +22,11 @@
       catYtd[t.category] = (catYtd[t.category] || 0) + (-t.amount);
     });
 
-    // Override semantics in a 12-month frame:
-    //   year:      1× amount  (one annual payment per 12 months)
-    //   quarter:   4× amount
-    //   month:    12× amount
-    //   fortnight: 26× amount
-    // If actual since-baseline spend already exceeds the projection, use that.
+    // A budgeted category is forecast at its budget for a year: the headline answers "what does a
+    // year cost from here", which the draw-rate maths needs. Actual pace is shown separately on the
+    // Spending tab. (Before Nov 2026 this was max(spent since baseline, full-year budget), which
+    // mixed part-year actuals with full-year budgets and kept old overspending in the forward view.)
+    //   year: 1×   quarter: 4×   month: 12×   fortnight: 26×
     const PERIODS_PER_YEAR = { fortnight: 26, month: 12, quarter: 4, year: 1 };
     const overrides = state.categoryAnnualForecast || {};
     function getOverrideShape(cat) {
@@ -42,7 +41,7 @@
       const amt = +shape.amount;
       if (isNaN(amt) || amt < 0) return null;
       const annualEquivalent = amt * (PERIODS_PER_YEAR[shape.period] || 1);
-      return Math.max(ytdAmt, annualEquivalent);
+      return annualEquivalent;
     }
     // Single canonical target — the same $142K figure the Plan/retirement math uses. Account
     // funding sums to ~the same amount; education is a separate pre-funded pot.

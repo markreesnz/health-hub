@@ -1,3 +1,9 @@
+## 2.0.20
+
+- The yearly Spending figure (Plan headroom, draw rate and the run-rate line) now counts each budgeted category at its budget for a year, plus actual pace for unbudgeted categories. It used to take the higher of spending since the 1 May baseline or the full-year budget, which mixed part-year actuals with full-year budgets and kept old overspending in the forward view. The budgets table column is now "Per year".
+- School fees are a one-off category, paid from Savings and kept out of ordinary spending like Renovation.
+- One-time change for the 30 Nov 2026 budget reset: Groceries leaves the discretionary pool (it has its own $700/fn budget). Tick it back in the budgets table to undo.
+
 ## 2.0.19
 
 - Fix category dropdowns closing before you can choose. For about 90 seconds after opening, the bank-sync passes and server updates redrew the whole page, removing any open dropdown. Background redraws now wait until the dropdown or text field loses focus.
