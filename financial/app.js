@@ -1499,7 +1499,12 @@
       // are scheduled bills paid as lumps (Family payments, Rates, Health) — pro-rating
       // flags them red for being paid on time, and the colour can't drive behaviour.
       // categoryFnBudget returns null for pot-funded categories, so they stay neutral too.
-      if ((state.categoryAccount || {})[cat] === 'Living Well' &&
+      // Only fortnightly budgets are graded against the fortnight: a monthly fee or a yearly
+      // provision (Banking fees, Home & garden, Travel) lands as one lump and would read red for
+      // being paid at all.
+      const o = (state.categoryAnnualForecast || {})[cat];
+      const fortnightly = o != null && typeof o === 'object' && o.period === 'fortnight';
+      if (fortnightly && (state.categoryAccount || {})[cat] === 'Living Well' &&
           !ONEOFF_CATS.has(cat) && !EXCLUDED_CATS.has(cat)) {
         const budget = categoryFnBudget(cat, startISO);
         if (budget != null && budget > 0) {
