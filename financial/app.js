@@ -199,13 +199,24 @@
   // the Bucket 1, Savings and Accruals balances sit in Sharesies Save, which Akahu doesn't feed yet:
   // they are entered by hand (state.sharesies) and take precedence over the emptied BNZ accounts.
   const SHARESIES_ACCOUNTS = [['bucket1', 'Sharesies Bucket 1'], ['savings', 'Sharesies Savings'], ['accruals', 'Sharesies Accruals']];
+  // Akahu names them "Mark Rees' Bucket 1", "Mark Rees' Savings" and "Mark Rees' Accurals" (the BNZ
+  // spelling carried over). Order matters: Bucket 1 and Accruals before the broader "saving".
+  const SHARESIES_FEED = [[/bucket\s*1/i, 'bucket1'], [/accru|accur/i, 'accruals'], [/saving/i, 'savings']];
+  const SHARESIES_SOURCE = { savings: 'Savings', accruals: 'Accruals' };
+  function sharesiesKey(acct) {
+    if (!acct || (acct.connection && acct.connection.name) !== 'Sharesies') return null;
+    const hit = SHARESIES_FEED.find(([re]) => re.test(acct.name || ''));
+    return hit ? hit[1] : null;
+  }
   function applySharesiesBalances() {
     const sh = state.sharesies;
     if (!sh) return;
     state.b1_float = Math.round(((+sh.bucket1 || 0) + (+state.b1_cash_fund || 0)) * 100) / 100;
     state.acctActualBalance = state.acctActualBalance || {};
-    state.acctActualBalance.Savings = { amount: +sh.savings || 0, asOf: sh.asOf, manual: true };
-    state.acctActualBalance.Accruals = { amount: +sh.accruals || 0, asOf: sh.asOf, manual: true };
+    // Fed balances net later Sharesies transactions like any synced account; hand-entered ones don't.
+    const rec = amount => sh.fed ? { amount, asOf: sh.asOf } : { amount, asOf: sh.asOf, manual: true };
+    state.acctActualBalance.Savings = rec(+sh.savings || 0);
+    state.acctActualBalance.Accruals = rec(+sh.accruals || 0);
   }
 
   // Older storage keys we used during early iterations — checked as fallback.
@@ -3851,8 +3862,10 @@
     const form = document.getElementById('manualForm');
     const sh = state.sharesies || {};
     form.innerHTML = MANUAL_FIELDS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="' + key + '" value="' + (+state[key] || 0) + '"></label>').join('') +
-      '<p class="sub-inline" style="margin:10px 0 2px;">Sharesies Save (not in the bank feed yet)' + (sh.asOf ? ' · last entered ' + fmtDayMon(sh.asOf) : '') + '</p>' +
-      SHARESIES_ACCOUNTS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="sharesies_' + key + '" value="' + (+sh[key] || 0) + '"></label>').join('');
+      (sh.fed
+        ? '<p class="sub-inline" style="margin:10px 0 2px;">Sharesies Save balances come from the bank feed (last ' + fmtDayMon(sh.asOf) + ').</p>'
+        : '<p class="sub-inline" style="margin:10px 0 2px;">Sharesies Save (not in the bank feed yet)' + (sh.asOf ? ' · last entered ' + fmtDayMon(sh.asOf) : '') + '</p>' +
+          SHARESIES_ACCOUNTS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="sharesies_' + key + '" value="' + (+sh[key] || 0) + '"></label>').join(''));
     document.getElementById('manualError').textContent = '';
     document.getElementById('manualDialog').showModal();
   }
@@ -3866,13 +3879,14 @@
       values[key] = value;
     }
     const sh = {};
-    for (const [key] of SHARESIES_ACCOUNTS) {
+    const manualSharesies = !!form.elements.namedItem('sharesies_bucket1');
+    if (manualSharesies) for (const [key] of SHARESIES_ACCOUNTS) {
       const value = Number(form.elements.namedItem('sharesies_' + key).value);
       if (!Number.isFinite(value) || value < 0) return;
       sh[key] = value;
     }
     Object.assign(state, values);
-    state.sharesies = Object.assign({}, sh, { asOf: todayISO() });
+    if (manualSharesies) state.sharesies = Object.assign({}, sh, { asOf: todayISO() });
     applySharesiesBalances();
     state.manualUpdatedAt = new Date().toISOString();
     const date = todayISO();
@@ -4046,6 +4060,13 @@
     // B1 cash float = Bucket 1 savings (Sharesies when entered, else BNZ) + Simplicity Cash Fund.
     const cashFund = accounts.find(x => (x.connection && x.connection.name) === 'Simplicity' && x.name === 'Cash Fund');
     if (cashFund && cashFund.balance && typeof cashFund.balance.current === 'number') state.b1_cash_fund = cashFund.balance.current;
+    // Sharesies Save balances from the feed, once all three accounts are there.
+    const fed = {};
+    accounts.forEach(x => {
+      const key = sharesiesKey(x);
+      if (key && fed[key] == null && x.balance && typeof x.balance.current === 'number') fed[key] = x.balance.current;
+    });
+    if (SHARESIES_ACCOUNTS.every(([key]) => fed[key] != null)) state.sharesies = Object.assign(fed, { asOf: today, fed: true });
     if (state.sharesies) applySharesiesBalances();
     else {
       const bnzB1 = accounts.find(x => (x.connection && x.connection.name) === 'BNZ' && x.name === 'Bucket 1');
@@ -4100,8 +4121,10 @@
     let added = 0;
     (data.items || []).forEach(tx => {
       const acct = acctMap[tx._account];
-      if (!acct || (acct.connection && acct.connection.name) !== 'BNZ') return;
-      const source = AKAHU_ACCT_SOURCE[acct.name];
+      if (!acct) return;
+      const conn = acct.connection && acct.connection.name;
+      const source = conn === 'BNZ' ? AKAHU_ACCT_SOURCE[acct.name]
+        : conn === 'Sharesies' ? SHARESIES_SOURCE[sharesiesKey(acct)] : null;
       if (!source) return;
       const date = (tx.date || '').slice(0, 10);
       if (!date) return;
@@ -4259,7 +4282,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.25'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.26'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

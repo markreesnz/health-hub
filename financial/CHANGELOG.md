@@ -1,3 +1,9 @@
+## 2.0.26
+
+- Sharesies Save accounts now come from the bank feed ("Mark Rees' Bucket 1", "Mark Rees' Savings", "Mark Rees' Accurals"). Their balances refresh on each sync, Savings and Accruals transactions are imported under those sources, and the manual Sharesies fields give way to a note once the feed has all three.
+- The server's nightly snapshot computes the cash float the same way as the app (Bucket 1 savings plus the Simplicity Cash Fund), ending the last source of the ~$50k/$15k flip in Balance history.
+- "Refresh banks" asks Akahu to refresh every connected institution, so Sharesies is included; the old per-connection list remains as a fallback.
+
 ## 2.0.25
 
 - Bucket 1, Savings and Accruals now sit in Sharesies Save, which the bank feed doesn't cover yet. Their balances are entered in "Update manual holdings" (seeded from Mark's Sharesies screen on 1 Dec 2026) and take precedence over the emptied BNZ accounts; transfers out of the old BNZ accounts are not netted against them, and the BNZ free-withdrawal padlock is off for them.

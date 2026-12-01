@@ -5,7 +5,7 @@ Run this to open the financial plan dashboard with live Akahu balances.
 Usage:  python3 akahu-proxy.py
         (leave the terminal open while using the dashboard)
 """
-import urllib.request, urllib.error, json, webbrowser, os, shutil, threading, datetime, time, traceback
+import urllib.request, urllib.error, json, re, webbrowser, os, shutil, threading, datetime, time, traceback
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from state_store import StateStore, Conflict, atomic_json
 from urllib.parse import urlparse, parse_qs
@@ -22,7 +22,7 @@ BACKUP_DIR  = os.path.join(DATA_DIR, "backups")
 # merges any dates it doesn't already have into its own history on load.
 AUTO_SNAP_FILE = os.path.join(DATA_DIR, "auto-snapshots.json")
 
-VERSION = "2.0.25"
+VERSION = "2.0.26"
 STORE = StateStore(DATA_DIR)
 
 # Bank names and roles match the dashboard. Empty funds must stay empty.
@@ -30,8 +30,10 @@ AKAHU_SNAP_MAP = [
     ("Simplicity", "Conservative Fund", "conservative_balance", False),
     ("Simplicity", "Balanced Fund", "b2_balance", False),
     ("Simplicity", "Mark's Kiwisaver", "ks_balance", True),
-    ("BNZ", "Bucket 1", "b1_float", False),
 ]
+# The B1 cash float is the Bucket 1 savings account plus the Simplicity Cash Fund. Bucket 1 moved
+# from BNZ to Sharesies Save in Dec 2026 (Akahu: "Mark Rees' Bucket 1"); BNZ is the fallback.
+B1_SAVINGS = [("Sharesies", re.compile(r"bucket\s*1", re.I)), ("BNZ", re.compile(r"^Bucket 1$"))]
 
 
 def akahu_accounts():
@@ -521,6 +523,15 @@ def build_snapshot():
             value = _akahu_value(account, use_current)
             if value is not None:
                 bal[key] = value
+    def balance_of(conn, pattern):
+        account = next((a for a in accounts if (a.get("connection") or {}).get("name") == conn
+                        and pattern.search(a.get("name") or "")), None)
+        current = ((account or {}).get("balance") or {}).get("current")
+        return float(current) if isinstance(current, (int, float)) else None
+    b1_savings = next((v for v in (balance_of(c, p) for c, p in B1_SAVINGS) if v is not None), None)
+    cash_fund = balance_of("Simplicity", re.compile(r"^Cash Fund$"))
+    if b1_savings is not None:
+        bal["b1_float"] = round(b1_savings + (cash_fund if cash_fund is not None else float(s.get("b1_cash_fund") or 0)), 2)
     def n(key):
         return float(bal.get(key) or 0)
     shift = flight = 0
@@ -835,6 +846,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def _proxy_refresh(self):
         """Trigger Akahu to pull fresh data from all connected banks."""
+        # One call refreshes every connected institution (Sharesies included); the per-connection
+        # list below is only a fallback if that call fails.
+        try:
+            req = urllib.request.Request(
+                "https://api.akahu.io/v1/refresh", data=b"{}",
+                headers={"Authorization": f"Bearer {USER_TOKEN}", "X-Akahu-ID": APP_TOKEN,
+                         "Content-Type": "application/json", "Accept": "application/json"},
+                method="POST")
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result = json.loads(resp.read())
+            body = json.dumps({"success": bool(result.get("success", True)), "results": [result]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        except Exception:
+            traceback.print_exc()
         CONNECTIONS = [
             "conn_cmbu1mnvn000408kzdn1reev8",  # BNZ
             "conn_cmb01ceg1000008l53yw4a6ez",  # Westpac

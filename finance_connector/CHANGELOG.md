@@ -1,3 +1,7 @@
+## 1.0.14
+
+- Verify Finance 2.0.26 (Sharesies Save accounts from the bank feed).
+
 ## 1.0.13
 
 - Verify Finance 2.0.25 (Sharesies balances entered by hand; cash float includes the Simplicity Cash Fund).
