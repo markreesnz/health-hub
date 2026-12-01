@@ -226,6 +226,21 @@ test('the Sharesies Kids account is read as the family set-aside, not as Savings
   assert.equal(c.result("Mark Rees' Bucket 1"),'bucket1');
   assert.equal(c.result("Mark Rees' Accurals"),'accruals');
 });
+test('retirement projection: plan, simulation and affordable spending behave sensibly', () => {
+  const base={startAge:52,endAge:95,liquid:1000000,cashShare:0.1,ks:0,ksAge:65,superAge:65,superAmount:0,rCash:0,rGrowth:0,sdGrowth:0,rKs:0,sdKs:0,spend:20000,lumps:[]};
+  const flat=calc.retirementProjection(base,50);
+  assert.equal(flat.lastsTo,null); assert.equal(flat.success,1);           // 44 years x $20k < $1M
+  assert.equal(Math.round(flat.plan[flat.plan.length-1].liquid),1000000-44*20000);
+  const short=calc.retirementProjection({...base,spend:30000},50);
+  assert.equal(short.lastsTo,52+33);                                        // $1M lasts 33 full years at $30k
+  assert.equal(calc.affordableSpend(base,0,0),22700);                         // 1,000,000 / 44 rounded down to $100
+  const lump=calc.retirementProjection({...base,spend:30000,lumps:[{age:60,amount:400000}]},50);
+  assert.equal(lump.lastsTo,null);
+  const vol=calc.retirementProjection({...base,rGrowth:0.035,sdGrowth:0.09,spend:45000},400);
+  assert.ok(vol.success>0.2 && vol.success<1, String(vol.success));
+  assert.equal(JSON.stringify(vol),JSON.stringify(calc.retirementProjection({...base,rGrowth:0.035,sdGrowth:0.09,spend:45000},400)));  // seeded: stable
+  assert.ok(vol.band.every(b=>b.p10<=b.p50 && b.p50<=b.p90));
+});
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);
   const state=initial();state.b1_td6=0;state.b1_td12=0;

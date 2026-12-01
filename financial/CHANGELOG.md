@@ -1,3 +1,6 @@
+## 2.0.31
+- New Forecast tab: retirement projection in today's dollars from live balances — 1,000 simulated markets, chance of success, when the money lasts until, safe and average annual spending, money-over-time band, spending vs NZ Super, what-if scenarios and editable assumptions. Spending defaults to the retirement budget (final family payments, Nottingham rates and water dropped).
+
 ## 2.0.30
 
 - Redesign the Family tab in the app's own style: a headline card like the Spending card (Kids balance or amount to set aside, with coverage), a Commitments card like the Bucket cards (status label, amount owed, one row per commitment, dot notes and small action buttons), a Coming up panel grouped by month like Recent activity, and a Budget changes panel.

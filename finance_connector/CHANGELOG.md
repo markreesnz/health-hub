@@ -1,3 +1,6 @@
+## 1.0.19
+- Verify Finance 2.0.31 (Forecast tab; no change to saved data shape).
+
 ## 1.0.18
 
 - Verify Finance 2.0.30 (Family tab redesign; no data or calculation changes).

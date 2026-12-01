@@ -326,6 +326,7 @@
   let currentForecast = null;
   let chartCum, chartCat, chartHistory, chartMonthly, chartDow, chartNetWorth, chartKiwiSaver;
   let _chartsDrawn = false;
+  let chartFc, chartFcInc, _fcMemo = { key: '', result: null };
   let akahuAccounts = null;
 
   // Clear any stale digest-dismissed flag on every load (Weekly review is always visible now)
@@ -730,6 +731,158 @@
     render();
   }
 
+  // ========== Forecast: retirement projection in today's dollars ==========
+  // Retirement spending from the budget: every ordinary category at its annual budget, with any
+  // scheduled budget changes taken at their final value and Nottingham's rates and water dropped
+  // (they stop at settlement). One-off and excluded categories stay out, as everywhere else.
+  function retirementBudget() {
+    const PPY = { fortnight: 26, month: 12, quarter: 4, year: 1 };
+    const budgets = Object.assign({}, state.categoryAnnualForecast || {});
+    (state.scheduledBudgetChanges || []).slice().sort((a, b) => a.from.localeCompare(b.from))
+      .forEach(c => { if (!c.applied) budgets[c.category] = { amount: c.amount, period: c.period }; });
+    let total = 0;
+    Object.entries(budgets).forEach(([cat, o]) => {
+      if (/Nottingham/.test(cat) || ONEOFF_CATS.has(cat) || EXCLUDED_CATS.has(cat)) return;
+      const shape = typeof o === 'number' ? { amount: o, period: 'year' } : { amount: +o.amount || 0, period: o.period || 'year' };
+      total += shape.amount * (PPY[shape.period] || 1);
+    });
+    return Math.round(total);
+  }
+  // Projection inputs from live balances. Everything is in today's dollars with real returns.
+  function projectionInputs() {
+    const pj = state.projection || {};
+    const t = totalsFromState();
+    const retireYear = +pj.retireYear || 2027;
+    // Retires in late February, before the September birthday.
+    const startAge = retireYear - (+state.birth_year || 1974) - 1;
+    // The set-aside leaves capital for the Kids account (already outside once it exists).
+    const setAside = state.familyAccount ? 0 : setAsideOwed();
+    const nottingham = +state.property_nottingham || 0;
+    const liquid = t.b1 + t.b3 + t.gtVal + t.westpac - setAside;
+    return {
+      startAge, endAge: +pj.longevityAge || 95, retireYear,
+      liquid, cashShare: Math.min(1, t.b1 / Math.max(1, liquid + nottingham)),
+      ks: t.ks, ksAge: 65, superAge: +pj.superAge || 65, superAmount: pj.superAmount != null ? +pj.superAmount : 26000,
+      rCash: (pj.realB1 != null ? +pj.realB1 : 0.5) / 100, rGrowth: (pj.realB3 != null ? +pj.realB3 : 3.5) / 100, sdGrowth: 0.09,
+      rKs: (pj.realKS != null ? +pj.realKS : 4) / 100, sdKs: 0.12,
+      spend: +pj.spend || retirementBudget(), budgetSpend: retirementBudget(),
+      lumps: nottingham > 0 ? [{ age: startAge, amount: nottingham }] : []
+    };
+  }
+  function renderForecastTab() {
+    const card = document.getElementById('fcCard');
+    if (!card || typeof FinanceCalculations.retirementProjection !== 'function') return;
+    const p = projectionInputs();
+    const key = JSON.stringify(p);
+    if (_fcMemo.key !== key) {
+      const run = q => FinanceCalculations.retirementProjection(Object.assign({}, p, q), 1000);
+      const scen = [
+        ['Your plan', {}],
+        ['Spend $50k a year more', { spend: p.spend + 50000 }],
+        ['Markets fall 25% the year you retire', { shocks: [{ age: p.startAge, growth: -0.25 }] }],
+        ['Returns 1% a year lower', { rGrowth: p.rGrowth - 0.01, rKs: p.rKs - 0.01 }],
+        ['Nottingham sells for $200k less', { lumps: p.lumps.map(l => ({ age: l.age, amount: l.amount - 200000 })) }],
+        ['All four at once', { spend: p.spend + 50000, shocks: [{ age: p.startAge, growth: -0.25 }], rGrowth: p.rGrowth - 0.01, rKs: p.rKs - 0.01,
+          lumps: p.lumps.map(l => ({ age: l.age, amount: l.amount - 200000 })) }]
+      ].map(([label, q]) => ({ label, res: run(q) }));
+      _fcMemo = { key, result: {
+        base: scen[0].res, scen,
+        safe90: FinanceCalculations.affordableSpend(p, 0.9, 300),
+        avg: FinanceCalculations.affordableSpend(p, 0, 0)
+      } };
+    }
+    const { base, scen, safe90, avg } = _fcMemo.result;
+    const pct = Math.round(base.success * 100);
+    const cls = pct >= 90 ? 'green' : pct >= 75 ? 'amber' : 'red';
+    const fill = cls === 'green' ? '#10b981' : cls === 'amber' ? '#f59e0b' : '#ef4444';
+    const lasts = r => r.lastsTo === null ? 'beyond ' + p.endAge : 'age ' + r.lastsTo;
+    card.className = 'status-card ' + cls;
+    card.innerHTML = '<div class="label">Forecast · today\'s dollars · retire ' + p.retireYear + ' at ' + p.startAge + '</div>' +
+      '<div class="value">Lasts ' + lasts(base) + '</div>' +
+      '<div class="bar"><div style="position:absolute; left:0; top:0; bottom:0; width:' + pct + '%; background:' + fill + '; border-radius:5px;"></div></div>' +
+      '<div class="sub">' + pct + '% chance of success in 1,000 simulated markets · spending ' + fmtCompact(p.spend) + '/yr</div>';
+    const atStart = base.plan[0] ? base.plan[0].total : 0;
+    const kpi = (label, value, sub, c) => '<div class="status-card fc-wrap ' + (c || '') + '"><div class="label">' + label + '</div><div class="value">' + value + '</div><div class="sub">' + sub + '</div></div>';
+    document.getElementById('fcKpis').innerHTML =
+      kpi('Capital', fmtCompact(atStart), 'incl. KiwiSaver') +
+      kpi('Safe spend', fmtCompact(safe90), 'a year, 90% of markets', safe90 >= p.spend ? 'green' : 'red') +
+      kpi('Average', fmtCompact(avg), 'a year, average returns', avg >= p.spend ? 'green' : 'red');
+
+    // Charts: money over time (band + median + plan) and spending vs NZ Super.
+    const ages = base.plan.map(x => x.age);
+    const markers = [[p.startAge, 'Retire'], [65, 'KiwiSaver + Super']];
+    const markerPlugin = { id: 'fcMarkers', afterDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      markers.forEach(([age, text]) => {
+        const x = scales.x.getPixelForValue(ages.indexOf(age));
+        if (!(x >= chartArea.left)) return;
+        ctx.save(); ctx.strokeStyle = 'rgba(107,114,128,0.6)'; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x, chartArea.top); ctx.lineTo(x, chartArea.bottom); ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = '#6b7280'; ctx.font = '10px system-ui, sans-serif'; ctx.fillText(text, x + 3, chartArea.top + 10);
+        ctx.restore();
+      });
+    } };
+    const axis = { x: { ticks: { font: { size: 10 }, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false } },
+                   y: { ticks: { font: { size: 10 }, callback: v => Math.abs(v) >= 1e6 ? '$' + +(v / 1e6).toFixed(1) + 'M' : fmtCompact(v), maxTicksLimit: 6 }, grid: { color: '#f3f4f6' }, beginAtZero: true } };
+    if (typeof Chart !== 'undefined') {
+      if (chartFc) chartFc.destroy();
+      chartFc = new Chart(document.getElementById('fcChart').getContext('2d'), {
+        type: 'line',
+        data: { labels: ages, datasets: [
+          { label: 'Top of band', data: base.band.map(b => b.p90), borderWidth: 0, pointRadius: 0, fill: '+1', backgroundColor: 'rgba(37,99,235,0.14)' },
+          { label: 'Bottom of band', data: base.band.map(b => b.p10), borderWidth: 0, pointRadius: 0, fill: false },
+          { label: 'Median', data: base.band.map(b => b.p50), borderColor: '#6b7280', borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false },
+          { label: 'Your plan', data: base.plan.map(x => x.total), borderColor: '#2563eb', borderWidth: 2, pointRadius: 0, fill: false }
+        ]},
+        options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, boxWidth: 10, boxHeight: 2, filter: i => i.datasetIndex >= 2 } },
+            tooltip: { callbacks: { title: it => 'Age ' + it[0].label, label: c => c.datasetIndex === 1 ? null : (c.datasetIndex === 0 ? 'Range ' + fmtCompact(base.band[c.dataIndex].p10) + '–' + fmtCompact(c.parsed.y) : c.dataset.label + ': ' + fmtCompact(c.parsed.y)) } } },
+          scales: axis },
+        plugins: [markerPlugin]
+      });
+      if (chartFcInc) chartFcInc.destroy();
+      chartFcInc = new Chart(document.getElementById('fcIncome').getContext('2d'), {
+        type: 'line',
+        data: { labels: ages, datasets: [
+          { label: 'Spending', data: base.plan.map(x => x.spend), borderColor: '#ef4444', borderWidth: 2, pointRadius: 0, fill: false, stepped: true },
+          { label: 'NZ Super', data: base.plan.map(x => x.income), borderColor: '#10b981', borderWidth: 2, pointRadius: 0, fill: false, stepped: true }
+        ]},
+        options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, boxWidth: 10, boxHeight: 2 } },
+            tooltip: { callbacks: { title: it => 'Age ' + it[0].label, label: c => c.dataset.label + ': ' + fmtCompact(c.parsed.y) } } },
+          scales: Object.assign({}, axis, { y: Object.assign({}, axis.y, { suggestedMax: p.spend * 1.3 }) }) },
+        plugins: [markerPlugin]
+      });
+    }
+
+    document.getElementById('fcScenarios').innerHTML = scen.map(({ label, res }) => {
+      const sp = Math.round(res.success * 100);
+      return '<div class="fc-row"><span>' + escapeHtml(label) + '</span><span class="num"><span class="pill ' + (sp >= 90 ? 'green' : sp >= 75 ? 'amber' : 'red') + '">' + sp + '%</span> ' +
+        '<span style="color:var(--text4); font-size:12px;">lasts ' + lasts(res) + '</span></span></div>';
+    }).join('');
+
+    const pj = state.projection || {};
+    const field = (keyName, label, value, step, hint) => '<label>' + label + (hint ? ' <span style="color:var(--text4)">' + hint + '</span>' : '') +
+      '<input type="number" step="' + step + '" data-fc="' + keyName + '" value="' + value + '"></label>';
+    const assume = document.getElementById('fcAssume');
+    if (!assume.contains(document.activeElement)) {
+      assume.innerHTML =
+        field('spend', 'Spending per year', pj.spend || '', 1000, '(blank = budget ' + fmtCompact(p.budgetSpend) + ')') +
+        field('retireYear', 'Retire in', p.retireYear, 1) +
+        field('realB3', 'Balanced return %', (p.rGrowth * 100).toFixed(1), 0.1, 'after inflation') +
+        field('realKS', 'KiwiSaver return %', (p.rKs * 100).toFixed(1), 0.1, 'after inflation') +
+        field('superAmount', 'NZ Super per year', p.superAmount, 500, 'from 65') +
+        field('longevityAge', 'Plan to age', p.endAge, 1);
+      assume.querySelector('input[data-fc="spend"]').placeholder = Math.round(p.budgetSpend);
+      assume.querySelectorAll('input[data-fc]').forEach(inp => inp.addEventListener('change', () => {
+        state.projection = Object.assign({}, state.projection);
+        const v = inp.value === '' ? null : Number(inp.value);
+        if (v === null || !Number.isFinite(v)) delete state.projection[inp.dataset.fc]; else state.projection[inp.dataset.fc] = v;
+        saveState(); render();
+      }));
+    }
+  }
+
   // ========== Family commitments: set-aside and scheduled budget changes ==========
   // The set-aside is money committed to agreed family costs. Until it is funded it is only a plan;
   // once funded, what is still to be paid (by schedule) is kept out of the drawdown capital.
@@ -1067,6 +1220,7 @@
     safeCall('renderSourcesUI', renderSourcesUI);
     safeCall('renderNetWorth', renderNetWorth);
     safeCall('renderCommitments', renderCommitments);
+    safeCall('renderForecastTab', renderForecastTab);
     safeCall('renderAllocation', renderAllocation);
     safeCall('renderAmortRules', renderAmortRules);
     safeCall('renderBulkPayees', renderBulkPayees);
@@ -4241,7 +4395,7 @@
       document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === t.dataset.tab));
       // Force chart resize for the newly visible tab
-      setTimeout(() => { if (chartHistory) chartHistory.resize(); if (chartCum) chartCum.resize(); if (chartCat) chartCat.resize(); }, 50);
+      setTimeout(() => { if (chartHistory) chartHistory.resize(); if (chartCum) chartCum.resize(); if (chartCat) chartCat.resize(); if (chartFc) chartFc.resize(); if (chartFcInc) chartFcInc.resize(); }, 50);
     });
   });
 
@@ -4358,7 +4512,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.30'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.31'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

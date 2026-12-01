@@ -233,6 +233,18 @@
   .bt-sub { font-size: 11.5px; margin-top: 4px; }
   .bt-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text4); font-weight: 600; margin: 12px 0 2px; }
   .fam-meta { color: var(--text4); }
+  .fc-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .fc-kpis .status-card { padding: 10px 12px; }
+  .fc-kpis .value { font-size: 18px; }
+  .status-card.fc-wrap .label, .status-card.fc-wrap .sub, #fcCard.status-card .sub { white-space: normal; overflow: visible; text-overflow: clip; }
+  .fc-kpis .sub { font-size: 11px; line-height: 1.3; }
+  .fc-caption { font-size: 11.5px; color: var(--text4); margin-top: 8px; }
+  .fc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border3,#eef0f3); font-size: 13px; }
+  .fc-row:first-child { border-top: none; }
+  .fc-row .num { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .fc-assume { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; font-size: 12px; color: var(--text3); }
+  .fc-assume label { display: flex; flex-direction: column; gap: 3px; }
+  .fc-assume input { padding: 6px 8px; border: 1px solid var(--border2); border-radius: 6px; background: var(--input-bg); color: var(--text); font-size: 14px; }
   #famChanges .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--border2); }
   .fam-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .panel-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
@@ -508,6 +520,7 @@
     <div style="display:flex;">
       <button class="tab active" data-tab="spending">Spending</button>
       <button class="tab" data-tab="plan">Plan <span class="pill gray" id="tabPlanPill"></span></button>
+      <button class="tab" data-tab="forecast">Forecast</button>
       <button class="tab" data-tab="family">Family</button>
       <button class="tab" data-tab="settings">Settings</button>
     </div>
@@ -916,6 +929,31 @@
   </div><!-- /spending pane -->
 
   <!-- ============================================================ -->
+  <!-- ==================== FORECAST TAB ========================== -->
+  <!-- ============================================================ -->
+  <div class="tab-pane" data-pane="forecast">
+    <div class="spend-strip"><div id="fcCard" class="status-card"></div></div>
+    <div class="fc-kpis" id="fcKpis"></div>
+    <div class="chart-card" style="margin-bottom: 14px;">
+      <h3>Your money over time <span class="sub-inline">today's dollars</span></h3>
+      <div class="canvas-wrap" style="height: 260px;"><canvas id="fcChart"></canvas></div>
+      <div class="fc-caption">Solid line: your plan on average returns. Shaded band: the middle 80% of 1,000 simulated markets; dashed: the median. Includes KiwiSaver (locked until 65) and Nottingham once; excludes your home and the Kids account.</div>
+    </div>
+    <div class="chart-card" style="margin-bottom: 14px;">
+      <h3>Spending and NZ Super <span class="sub-inline">per year</span></h3>
+      <div class="canvas-wrap" style="height: 200px;"><canvas id="fcIncome"></canvas></div>
+    </div>
+    <div class="panel-box" style="margin-bottom: 14px;">
+      <div class="panel-head">What if</div>
+      <div id="fcScenarios"></div>
+    </div>
+    <div class="panel-box" style="margin-bottom: 14px;">
+      <div class="panel-head">Assumptions <span class="sub-inline">change any to re-run</span></div>
+      <div class="fc-assume" id="fcAssume"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
   <!-- ===================== FAMILY TAB =========================== -->
   <!-- ============================================================ -->
   <!-- Family commitments: set-aside from the Gentrack sale + scheduled budget changes -->
@@ -1004,7 +1042,7 @@
       </div>
     </div>
 
-    <p class="sub-inline">Finance 2.0.30</p>
+    <p class="sub-inline">Finance 2.0.31</p>
   </div><!-- /settings pane -->
   </div><!-- /appContent -->
 

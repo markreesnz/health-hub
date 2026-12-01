@@ -77,7 +77,65 @@
   function dayIndex(startISO, dateISO) {
     return Math.floor((Date.parse(dateISO + 'T00:00:00Z') - Date.parse(startISO + 'T00:00:00Z')) / 86400000) + 1;
   }
-  const api = {forecast, alignedStart, dayIndex};
+  // Retirement projection in today's dollars (all returns are real, after inflation).
+  // One liquid pool (cash + growth, rebalanced yearly to cashShare) pays spending less NZ Super;
+  // KiwiSaver grows locked until ksAge, then joins the pool. Lump sums arrive at given ages.
+  // A run fails if the pool goes below zero before endAge. Simulated years draw one normal market
+  // shock shared by the growth assets and KiwiSaver, from a seeded generator so results are stable.
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  function normal(rand) {
+    const u = Math.max(rand(), 1e-12), v = rand();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function projectOnce(p, rand) {
+    let liquid = p.liquid, ks = p.ks, lastsTo = null;
+    const path = [];
+    for (let age = p.startAge; age <= p.endAge; age++) {
+      (p.lumps || []).forEach(l => { if (l.age === age) liquid += l.amount; });
+      if (age === p.ksAge) { liquid += ks; ks = 0; }
+      const z = rand ? normal(rand) : 0;
+      const shock = (p.shocks || []).reduce((s, x) => s + (x.age === age ? x.growth : 0), 0);
+      const rg = p.rGrowth + p.sdGrowth * z + shock;
+      const rk = p.rKs + p.sdKs * z + shock;
+      const income = age >= p.superAge ? p.superAmount : 0;
+      const spend = p.spend + (p.spendSteps || []).reduce((s, x) => s + (age >= x.age ? x.amount : 0), 0);
+      liquid = liquid * (1 + p.cashShare * p.rCash + (1 - p.cashShare) * rg) - (spend - income);
+      if (age < p.ksAge) ks *= 1 + rk;
+      path.push({ age, liquid: Math.max(0, liquid), ks, total: Math.max(0, liquid) + ks, spend, income });
+      if (liquid < 0 && lastsTo === null) lastsTo = age;
+      if (liquid < 0) liquid = 0;
+    }
+    return { path, lastsTo };
+  }
+  function percentile(sorted, q) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))]; }
+  function retirementProjection(p, runs, seed) {
+    runs = runs || 1000;
+    const plan = projectOnce(p, null);
+    const rand = rng(seed || 20261202);
+    const totals = plan.path.map(() => []);
+    let ok = 0;
+    for (let r = 0; r < runs; r++) {
+      const run = projectOnce(p, rand);
+      if (run.lastsTo === null) ok++;
+      run.path.forEach((pt, i) => totals[i].push(pt.total));
+    }
+    const band = totals.map(col => { col.sort((a, b) => a - b); return { p10: percentile(col, 0.1), p50: percentile(col, 0.5), p90: percentile(col, 0.9) }; });
+    return { plan: plan.path, lastsTo: plan.lastsTo, success: ok / runs, band };
+  }
+  // Highest yearly spending that lasts to endAge: on average returns (runs = 0), or in at least
+  // `target` of simulated markets.
+  function affordableSpend(p, target, runs) {
+    let lo = 0, hi = 1000000;
+    const lasts = spend => runs ? retirementProjection(Object.assign({}, p, { spend }), runs).success >= target
+                                : projectOnce(Object.assign({}, p, { spend }), null).lastsTo === null;
+    for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (lasts(mid)) lo = mid; else hi = mid; }
+    return Math.floor(lo / 100) * 100;
+  }
+  const api = {forecast, alignedStart, dayIndex, retirementProjection, affordableSpend};
   if (typeof module !== 'undefined') module.exports = api;
   root.FinanceCalculations = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
