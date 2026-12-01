@@ -283,5 +283,20 @@
       ];
       s.migrations.commitments_nov2026 = true;
     }
+    // 1 Dec 2026: Mark moved the BNZ Bucket 1, Savings and Accruals balances to Sharesies Save,
+    // which Akahu doesn't feed yet. Seed the balances from his Sharesies screen; he updates them in
+    // the manual holdings editor until the feed is connected. The cash float is Sharesies Bucket 1
+    // plus the Simplicity Cash Fund ($35,153.38 in Akahu on 30 Nov; the next sync refreshes it).
+    if (!s.migrations.sharesies_dec2026) {
+      if (!s.sharesies) {
+        s.sharesies = { bucket1: 15115.35, savings: 13725.61, accruals: 6312.95, asOf: '2026-12-01' };
+        if (s.b1_cash_fund == null) s.b1_cash_fund = 35153.38;
+        s.b1_float = Math.round((s.sharesies.bucket1 + s.b1_cash_fund) * 100) / 100;
+        s.acctActualBalance = s.acctActualBalance || {};
+        s.acctActualBalance.Savings = { amount: s.sharesies.savings, asOf: s.sharesies.asOf, manual: true };
+        s.acctActualBalance.Accruals = { amount: s.sharesies.accruals, asOf: s.sharesies.asOf, manual: true };
+      }
+      s.migrations.sharesies_dec2026 = true;
+    }
     return s;
   }

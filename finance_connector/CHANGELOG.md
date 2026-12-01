@@ -1,3 +1,7 @@
+## 1.0.13
+
+- Verify Finance 2.0.25 (Sharesies balances entered by hand; cash float includes the Simplicity Cash Fund).
+
 ## 1.0.12
 
 - Verify Finance 2.0.24 (removes a duplicate card; no data or calculation changes).

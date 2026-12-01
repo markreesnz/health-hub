@@ -195,6 +195,15 @@ test('family commitments: seeded once, budget changes wait for their date and fo
   // Felix paid, one month of child support + dog, ~2 of 24 months of Isobel's fees
   assert.ok(r.remaining<83350-9000-1575 && r.remaining>83350-9000-1575-3000, String(r.remaining));
 });
+test('Sharesies balances: seeded once and the cash float includes the Simplicity Cash Fund', () => {
+  const st={...initial(),schemaVersion:1,b1_float:50268.73,migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,commitments_nov2026:true}};
+  const r=migrations().applyMigrations(clone(st));
+  assert.equal(r.b1_float,50268.73);
+  assert.equal(JSON.stringify(r.acctActualBalance.Savings),JSON.stringify({amount:13725.61,asOf:'2026-12-01',manual:true}));
+  assert.equal(r.acctActualBalance.Accruals.amount,6312.95);
+  r.sharesies.bucket1=20000; const again=migrations().applyMigrations(r);
+  assert.equal(again.sharesies.bucket1,20000);   // never re-seeded over Mark's later entries
+});
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);
   const state=initial();state.b1_td6=0;state.b1_td12=0;

@@ -1,3 +1,8 @@
+## 2.0.25
+
+- Bucket 1, Savings and Accruals now sit in Sharesies Save, which the bank feed doesn't cover yet. Their balances are entered in "Update manual holdings" (seeded from Mark's Sharesies screen on 1 Dec 2026) and take precedence over the emptied BNZ accounts; transfers out of the old BNZ accounts are not netted against them, and the BNZ free-withdrawal padlock is off for them.
+- The cash float is now explicitly Bucket 1 savings plus the Simplicity Cash Fund (refreshed from the feed). Before, the sync overwrote the float with the BNZ Bucket 1 balance alone whenever that changed, which made Bucket 1 and the history flip between about $50k and $15k.
+
 ## 2.0.24
 
 - Remove the separate Discretionary card from the top of the Spending tab; the Budget tracker's Discretionary row shows the same pool with its pace marker and trend.

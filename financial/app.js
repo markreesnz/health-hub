@@ -194,8 +194,19 @@
     { connection: 'Simplicity', name: 'Conservative Fund', stateKey: 'conservative_balance', label: '→ Conservative (B3)' },
     { connection: 'Simplicity', name: 'Balanced Fund',    stateKey: 'b2_balance',   label: '→ Balanced (B3)' },
     { connection: 'Simplicity', name: "Mark's Kiwisaver", stateKey: 'ks_balance',   label: '→ KiwiSaver', useCurrent: true },
-    { connection: 'BNZ',        name: 'Bucket 1',         stateKey: 'b1_float',     label: '→ B1 Float' },
   ];
+  // The B1 cash float is the Bucket 1 savings account plus the Simplicity Cash Fund. Since Dec 2026
+  // the Bucket 1, Savings and Accruals balances sit in Sharesies Save, which Akahu doesn't feed yet:
+  // they are entered by hand (state.sharesies) and take precedence over the emptied BNZ accounts.
+  const SHARESIES_ACCOUNTS = [['bucket1', 'Sharesies Bucket 1'], ['savings', 'Sharesies Savings'], ['accruals', 'Sharesies Accruals']];
+  function applySharesiesBalances() {
+    const sh = state.sharesies;
+    if (!sh) return;
+    state.b1_float = Math.round(((+sh.bucket1 || 0) + (+state.b1_cash_fund || 0)) * 100) / 100;
+    state.acctActualBalance = state.acctActualBalance || {};
+    state.acctActualBalance.Savings = { amount: +sh.savings || 0, asOf: sh.asOf, manual: true };
+    state.acctActualBalance.Accruals = { amount: +sh.accruals || 0, asOf: sh.asOf, manual: true };
+  }
 
   // Older storage keys we used during early iterations — checked as fallback.
   const LEGACY_KEYS = ['mark-financial-plan-v3', 'mark-financial-plan-v2', 'mark-financial-plan-v1'];
@@ -2401,6 +2412,9 @@
     if (rec.amount == null || isNaN(+rec.amount) || !rec.asOf) return { hasBalance: false, amount: null, asOf: '', net: 0, base: 0 };
     const todayStr = todayISO();
     let net = 0;
+    // A hand-entered balance (Sharesies) isn't fed, so any later transactions under this source come
+    // from the old BNZ account being emptied and must not be netted against it.
+    if (rec.manual) return { hasBalance: true, amount: +rec.amount, asOf: rec.asOf, net: 0, base: +rec.amount, manual: true };
     (state.transactions || []).forEach(t => {
       if ((t.source || '') !== acct || t.excluded) return;
       if (t.date <= rec.asOf || t.date > todayStr) return;
@@ -2428,6 +2442,7 @@
   // Returns a small muted padlock (the account is "locked" for further fee-free withdrawals)
   // only after the first withdrawal; stays silent while the free withdrawal is still available.
   function freeWithdrawalLock(acct) {
+    if (state.sharesies && (acct === 'Savings' || acct === 'Accruals')) return '';   // Sharesies has no such limit
     const now = new Date();
     const monthStart = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-01';
     const todayStr = todayISO();
@@ -3834,7 +3849,10 @@
   }
   function openManualEditor() {
     const form = document.getElementById('manualForm');
-    form.innerHTML = MANUAL_FIELDS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="' + key + '" value="' + (+state[key] || 0) + '"></label>').join('');
+    const sh = state.sharesies || {};
+    form.innerHTML = MANUAL_FIELDS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="' + key + '" value="' + (+state[key] || 0) + '"></label>').join('') +
+      '<p class="sub-inline" style="margin:10px 0 2px;">Sharesies Save (not in the bank feed yet)' + (sh.asOf ? ' · last entered ' + fmtDayMon(sh.asOf) : '') + '</p>' +
+      SHARESIES_ACCOUNTS.map(([key, label]) => '<label>' + label + '<input required type="number" min="0" step="any" name="sharesies_' + key + '" value="' + (+sh[key] || 0) + '"></label>').join('');
     document.getElementById('manualError').textContent = '';
     document.getElementById('manualDialog').showModal();
   }
@@ -3847,7 +3865,15 @@
       if (!Number.isFinite(value) || value < 0) return;
       values[key] = value;
     }
+    const sh = {};
+    for (const [key] of SHARESIES_ACCOUNTS) {
+      const value = Number(form.elements.namedItem('sharesies_' + key).value);
+      if (!Number.isFinite(value) || value < 0) return;
+      sh[key] = value;
+    }
     Object.assign(state, values);
+    state.sharesies = Object.assign({}, sh, { asOf: todayISO() });
+    applySharesiesBalances();
     state.manualUpdatedAt = new Date().toISOString();
     const date = todayISO();
     const t = totalsFromState();
@@ -4017,9 +4043,19 @@
         state.b2_pending = null;
       }
     }
+    // B1 cash float = Bucket 1 savings (Sharesies when entered, else BNZ) + Simplicity Cash Fund.
+    const cashFund = accounts.find(x => (x.connection && x.connection.name) === 'Simplicity' && x.name === 'Cash Fund');
+    if (cashFund && cashFund.balance && typeof cashFund.balance.current === 'number') state.b1_cash_fund = cashFund.balance.current;
+    if (state.sharesies) applySharesiesBalances();
+    else {
+      const bnzB1 = accounts.find(x => (x.connection && x.connection.name) === 'BNZ' && x.name === 'Bucket 1');
+      if (bnzB1 && bnzB1.balance && typeof bnzB1.balance.current === 'number')
+        state.b1_float = Math.round((bnzB1.balance.current + (+state.b1_cash_fund || 0)) * 100) / 100;
+    }
     // BNZ account actual balances for the fortnightly flow tracker
     if (!state.acctActualBalance) state.acctActualBalance = {};
     BNZ_ACCOUNTS.forEach(m => {
+      if (state.sharesies && (m.plan === 'Savings' || m.plan === 'Accruals')) return;   // held in Sharesies
       const a = accounts.find(x => (x.connection && x.connection.name) === 'BNZ' && x.name === m.akahu);
       if (a && a.balance && typeof a.balance.current === 'number') {
         state.acctActualBalance[m.plan] = { amount: a.balance.current, asOf: today };
@@ -4223,7 +4259,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.24'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.25'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
