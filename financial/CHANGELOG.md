@@ -1,3 +1,7 @@
+## 2.0.28
+
+- Keep the family Sharesies account out of net worth entirely: it no longer appears in Composition, the totals, the draw-rate capital or the history snapshots. Because it already sits outside, nothing more is subtracted from drawdown once it exists. The Family tab still tracks its balance, coverage and payments.
+
 ## 2.0.27
 
 - Ready for a Sharesies account for family commitments: any Sharesies account with "Family" in its name is picked up from the bank feed. Its balance counts in net worth (Composition shows "Family set-aside"), the set-aside marks itself funded when money lands there, and payments from it are imported under a new excluded category, Family set-aside, so they never count as everyday spending. Only the commitments still owed (capped at the account balance) are kept out of drawdown capital; any surplus counts as ordinary capital.

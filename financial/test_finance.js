@@ -204,7 +204,7 @@ test('Sharesies balances: seeded once and the cash float includes the Simplicity
   r.sharesies.bucket1=20000; const again=migrations().applyMigrations(r);
   assert.equal(again.sharesies.bucket1,20000);   // never re-seeded over Mark's later entries
 });
-test('family account: commitments kept out of drawdown are capped at its balance', () => {
+test('family account: kept outside net worth, so nothing more is subtracted from drawdown', () => {
   const src=fs.readFileSync(__dirname+'/app.js','utf8');
   const grab=name=>{const i=src.indexOf('  function '+name+'(');const j=src.indexOf('\n  }\n',i);assert.ok(i>=0&&j>i,name);return src.slice(i,j+4);};
   const seeded=migrations().applyMigrations(clone({...initial(),schemaVersion:1,migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,sharesies_dec2026:true}}));
@@ -213,10 +213,9 @@ test('family account: commitments kept out of drawdown are capped at its balance
       grab('itemPayments')+grab('setAsideDrawn')+grab('setAsideOwed')+grab('setAsideRemaining')+';result={owed:setAsideOwed(),kept:setAsideRemaining()};',c);return c.result;};
   const st=clone(seeded); st.setAside.status='funded';
   assert.equal(run(st,'2026-12-20').kept,83350);
-  st.familyAccount={balance:60000,asOf:'2026-12-20'};
-  assert.equal(run(st,'2026-12-20').kept,60000);      // can't keep more than the account holds
-  st.familyAccount.balance=90000;
-  assert.equal(run(st,'2026-12-20').kept,83350);      // the surplus counts as ordinary capital
+  st.familyAccount={balance:90000,asOf:'2026-12-20'};
+  assert.equal(run(st,'2026-12-20').kept,0);          // the account sits outside net worth already
+  assert.equal(run(st,'2026-12-20').owed,83350);
 });
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);

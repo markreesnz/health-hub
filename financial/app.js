@@ -444,8 +444,7 @@
   function snapshotNwExtra() {
     return (+state.property_nottingham||0)
       + ((+state.gentrack_shares||0) * (+state.gentrack_price||0))
-      + (+state.westpac_td_jun18||0) + (+state.westpac_td_jun20||0)
-      + (+(state.familyAccount && state.familyAccount.balance) || 0);
+      + (+state.westpac_td_jun18||0) + (+state.westpac_td_jun20||0);
   }
 
   // Money in transit to Simplicity is tracked as b2_pending {amount, baseline}. Any rise in the
@@ -514,9 +513,9 @@
     const shares = gtVal;
     const nottingham = +state.property_nottingham||0;
     // Total investable (excl. primary residence) — matches original plan's $6.23M figure
-    // The family set-aside account (Sharesies), once it exists.
+    // The family set-aside account (Sharesies) is kept separate: reported, never in net worth.
     const family = +(state.familyAccount && state.familyAccount.balance) || 0;
-    const investable = buckets + preBucket + shares + nottingham + family;
+    const investable = buckets + preBucket + shares + nottingham;
     // Pre-65 pool (everything except KiwiSaver, which unlocks at 65)
     const preKs = investable - ks;
     return { b1, b2, b2_balanced, b2_cash, b2_pending, conservative, bridgeVehicles, balancedPool, b3, ks, switchInTransit: sw.notYetLeft + sw.inFlight, westpac, gtVal, shares, preBucket, nottingham, family, total: investable, preKs };
@@ -762,13 +761,12 @@
     const todayStr = todayISO();
     return (sa.items || []).reduce((sum, it) => sum + Math.max(0, it.amount - setAsideDrawn(it, todayStr)), 0);
   }
-  // What to keep out of drawdown capital: the commitments still owed, once funded. With a family
-  // account, no more than its balance (any surplus in it is ordinary capital).
+  // What to keep out of drawdown capital: the commitments still owed, once funded from money that
+  // is still in net worth. A family account sits outside net worth entirely, so nothing more is kept out.
   function setAsideRemaining() {
     const sa = state.setAside;
-    if (!sa || sa.status !== 'funded') return 0;
-    const owed = setAsideOwed();
-    return state.familyAccount ? Math.min(owed, +state.familyAccount.balance || 0) : owed;
+    if (!sa || sa.status !== 'funded' || state.familyAccount) return 0;
+    return setAsideOwed();
   }
   // Every scheduled payment across the set-aside, oldest first.
   function setAsidePayments() {
@@ -810,7 +808,7 @@
       const upcoming = payments.filter(p => p.date > todayStr);
       let html = '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">' +
         '<div><div class="sa-total">' + fmt(acct ? acct.balance : funded ? owed : total) + '</div>' +
-          '<div class="sa-sub">' + (acct ? 'in the family account · ' + fmt(owed) + ' still to pay'
+          '<div class="sa-sub">' + (acct ? 'in the family account (kept out of net worth) · ' + fmt(owed) + ' still to pay'
             : funded ? 'still to pay of ' + fmt(total) + ' set aside'
             : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
         (funded ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>' : '<span class="pill amber">Waiting for Gentrack</span>') +
@@ -3193,7 +3191,6 @@
       { name: 'Bucket 4 — KiwiSaver',     value: t.ks,                color: '#a855f7', group: 'Investable' },
       { name: 'LTI Tranche 1 (vesting)',  value: +state.lti_tranche1_net||0, color: '#fb923c', group: 'Pending' },
       { name: 'Gentrack shares ($' + (+state.gentrack_price||0).toFixed(2) + ')', value: gtVal, color: '#ec4899', group: 'Shares' },
-      { name: 'Family set-aside (Sharesies)', value: t.family, color: '#14b8a6', group: 'Committed' },
       { name: '21 Nottingham St',         value: +state.property_nottingham||0, color: '#6b7280', group: 'Property' }
     ].filter(c => (c.value || 0) > 0);
     const total = components.reduce((s, c) => s + c.value, 0);
@@ -4347,7 +4344,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.27'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.28'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
