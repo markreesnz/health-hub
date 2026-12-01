@@ -1,3 +1,6 @@
+## 2.0.33
+- Kids account connected at $0 no longer reads as the set-aside being held: the Family tab shows $83,350 still to set aside, and the Forecast keeps whatever Kids doesn't yet hold out of capital.
+
 ## 2.0.32
 - Fix: 2.0.31 left the server's version at 2.0.30, so it refused every save with "Reload Finance to use the current version". A test now checks every version string matches.
 

@@ -756,7 +756,8 @@
     // Retires in late February, before the September birthday.
     const startAge = retireYear - (+state.birth_year || 1974) - 1;
     // The set-aside leaves capital for the Kids account (already outside once it exists).
-    const setAside = state.familyAccount ? 0 : setAsideOwed();
+    // Whatever Kids doesn't hold yet is still sitting in capital, so keep it out.
+    const setAside = Math.max(0, setAsideOwed() - (+(state.familyAccount && state.familyAccount.balance) || 0));
     const nottingham = +state.property_nottingham || 0;
     const liquid = t.b1 + t.b3 + t.gtVal + t.westpac - setAside;
     return {
@@ -975,11 +976,11 @@
       card.className = 'status-card ' + state3;
       card.innerHTML =
         '<div class="label">' + (acct ? 'Kids account · family set-aside' : 'Family set-aside') + '</div>' +
-        '<div class="value">' + fmt(acct ? acct.balance : funded ? owed : total) +
-          ' <span style="font-size:13px; font-weight:normal; color:var(--text4);">' + (acct ? 'in Kids' : funded ? 'still to pay' : 'to set aside') + '</span></div>' +
+        '<div class="value">' + fmt(!funded ? total : acct ? acct.balance : owed) +
+          ' <span style="font-size:13px; font-weight:normal; color:var(--text4);">' + (!funded ? 'to set aside' : acct ? 'in Kids' : 'still to pay') + '</span></div>' +
         '<div class="bar"><div style="position:absolute; left:0; top:0; bottom:0; width:' + (funded ? paidPct : 0) + '%; background:' + fill + '; border-radius:5px;"></div></div>' +
         '<div class="sub">' + (!funded
-            ? 'Waiting for the Gentrack sale' + (t.gtVal > 0 ? ' · shares worth ' + fmtCompact(t.gtVal) : '')
+            ? 'Waiting for the Gentrack sale' + (acct ? ' · Kids connected, ' + fmt(+acct.balance || 0) + ' in it' : '') + (t.gtVal > 0 ? ' · shares worth ' + fmtCompact(t.gtVal) : '')
             : acct
               ? (gap > 0.5 ? fmt(gap) + ' short · covers to ' + (coveredTo ? dm(coveredTo) : 'none yet')
                            : 'Covers every payment' + (coveredTo ? ' to ' + dm(coveredTo) : '') + (gap < -0.5 ? ' · ' + fmt(-gap) + ' spare' : ''))
@@ -996,7 +997,7 @@
       if (!funded) notes.push(['warn', 'Funded from the Gentrack sale (shares sellable from 11 Dec). Moving the money into Kids switches this on.']);
       else notes.push([gap > 0.5 ? 'bad' : 'ok', acct ? 'Kids is kept out of net worth and drawdown capital' : 'Still-owed amount is kept out of drawdown capital']);
       if (cs) notes.push(['ok', 'Child support $' + cs.schedule.each.toLocaleString('en-NZ') + '/mo until Isobel turns 18 on 8 Apr 2029 (agreement cl 10.2)']);
-      if (acct) notes.push(['ok', fmt(paid.reduce((s2, x) => s2 - x.amount, 0)) + ' paid from Kids since ' + dm(sa.fundedOn)]);
+      if (acct && funded) notes.push(['ok', fmt(paid.reduce((s2, x) => s2 - x.amount, 0)) + ' paid from Kids since ' + dm(sa.fundedOn)]);
       bucket.innerHTML =
         '<header><div><h3>Commitments</h3><div class="vehicle">Separation agreement · school fees · Felix</div></div>' +
           '<span class="status ' + (state3 === 'red' ? 'bad' : state3 === 'amber' ? 'warn' : 'ok') + '">' + (state3 === 'red' ? 'Short' : funded ? 'Funded' : 'Planned') + '</span></header>' +
@@ -4512,7 +4513,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.32'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.33'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

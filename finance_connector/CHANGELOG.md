@@ -1,3 +1,6 @@
+## 1.0.21
+- Verify Finance 2.0.33 (Kids account handling; no data changes).
+
 ## 1.0.20
 - Verify Finance 2.0.32 (version fix; no data changes).
 
