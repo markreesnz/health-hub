@@ -1,3 +1,6 @@
+## 1.0.22
+- Verify Finance 2.0.34 (Forecast reset; no data shape changes).
+
 ## 1.0.21
 - Verify Finance 2.0.33 (Kids account handling; no data changes).
 

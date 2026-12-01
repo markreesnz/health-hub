@@ -298,5 +298,10 @@
       }
       s.migrations.sharesies_dec2026 = true;
     }
+    // 2 Dec 2026: Mark asked for the Forecast to use the budget (no spending override) and plan to 95.
+    if (!s.migrations.forecast_reset_dec2026) {
+      if (s.projection) { delete s.projection.spend; s.projection.longevityAge = 95; }
+      s.migrations.forecast_reset_dec2026 = true;
+    }
     return s;
   }

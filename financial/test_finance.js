@@ -277,3 +277,10 @@ test('every version string matches the add-on version', () => {
   assert.match(read('financial-plan-dashboard.html'), new RegExp('Finance '+v.replace(/\./g,'\\.')+'<'), 'settings label');
   assert.equal(JSON.parse(fs.readFileSync(d+'/../finance_connector/server/app_contract.json','utf8')).app_version, v, 'connector contract');
 });
+test('forecast reset: drops the spending override and plans to 95, once', () => {
+  const s = {...initial(), schemaVersion:1, projection:{realB3:3.5, longevityAge:90, spend:110000}, migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,commitments_nov2026:true,sharesies_dec2026:true}};
+  const r = migrations().applyMigrations(clone(s));
+  assert.equal(r.projection.spend, undefined); assert.equal(r.projection.longevityAge, 95); assert.equal(r.projection.realB3, 3.5);
+  r.projection.spend = 120000; const r2 = migrations().applyMigrations(r);
+  assert.equal(r2.projection.spend, 120000);
+});

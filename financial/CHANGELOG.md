@@ -1,3 +1,6 @@
+## 2.0.34
+- Forecast reset once: spending follows the budget again (old $110k override removed) and the plan runs to age 95.
+
 ## 2.0.33
 - Kids account connected at $0 no longer reads as the set-aside being held: the Family tab shows $83,350 still to set aside, and the Forecast keeps whatever Kids doesn't yet hold out of capital.
 
