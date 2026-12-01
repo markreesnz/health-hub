@@ -1,3 +1,7 @@
+## 2.0.29
+
+- The family set-aside account is the Sharesies "Kids" account (Akahu: "Mark Rees' Kids"). It is matched as the family account, never as Savings; names with "Family" still work. Family tab wording updated.
+
 ## 2.0.28
 
 - Keep the family Sharesies account out of net worth entirely: it no longer appears in Composition, the totals, the draw-rate capital or the history snapshots. Because it already sits outside, nothing more is subtracted from drawdown once it exists. The Family tab still tracks its balance, coverage and payments.

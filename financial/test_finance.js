@@ -217,6 +217,15 @@ test('family account: kept outside net worth, so nothing more is subtracted from
   assert.equal(run(st,'2026-12-20').kept,0);          // the account sits outside net worth already
   assert.equal(run(st,'2026-12-20').owed,83350);
 });
+test('the Sharesies Kids account is read as the family set-aside, not as Savings', () => {
+  const src=fs.readFileSync(__dirname+'/app.js','utf8');
+  const feed=src.match(/const SHARESIES_FEED = (\[[^\n]*\]);/)[1];
+  const c={};vm.createContext(c);vm.runInContext('result=(name=>{const F='+feed+';const h=F.find(([re])=>re.test(name));return h?h[1]:null;});',c);
+  assert.equal(c.result("Mark Rees' Kids"),'family');
+  assert.equal(c.result("Mark Rees' Savings"),'savings');
+  assert.equal(c.result("Mark Rees' Bucket 1"),'bucket1');
+  assert.equal(c.result("Mark Rees' Accurals"),'accruals');
+});
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);
   const state=initial();state.b1_td6=0;state.b1_td12=0;

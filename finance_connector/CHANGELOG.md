@@ -1,3 +1,7 @@
+## 1.0.17
+
+- Verify Finance 2.0.29 (matches the Sharesies Kids account as the family set-aside).
+
 ## 1.0.16
 
 - Verify Finance 2.0.28. The family set-aside account is still reported (family_set_aside_account) but no longer included in the plan totals.

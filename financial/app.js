@@ -202,9 +202,9 @@
   const SHARESIES_ACCOUNTS = [['bucket1', 'Sharesies Bucket 1'], ['savings', 'Sharesies Savings'], ['accruals', 'Sharesies Accruals']];
   // Akahu names them "Mark Rees' Bucket 1", "Mark Rees' Savings" and "Mark Rees' Accurals" (the BNZ
   // spelling carried over). Order matters: Bucket 1 and Accruals before the broader "saving".
-  // A Sharesies account with "Family" in its name holds the family set-aside (checked first, so a
-  // name like "Family Savings" isn't read as the Savings account).
-  const SHARESIES_FEED = [[/family|commitment|set.?aside/i, 'family'], [/bucket\s*1/i, 'bucket1'], [/accru|accur/i, 'accruals'], [/saving/i, 'savings']];
+  // The Sharesies "Kids" account (Akahu: "Mark Rees' Kids") holds the family set-aside; "Family" names
+  // work too. Checked first, so a name like "Kids Savings" isn't read as the Savings account.
+  const SHARESIES_FEED = [[/\bkids?\b|family|commitment|set.?aside/i, 'family'], [/bucket\s*1/i, 'bucket1'], [/accru|accur/i, 'accruals'], [/saving/i, 'savings']];
   const SHARESIES_SOURCE = { savings: 'Savings', accruals: 'Accruals', family: 'Family set-aside' };
   function sharesiesKey(acct) {
     if (!acct || (acct.connection && acct.connection.name) !== 'Sharesies') return null;
@@ -808,7 +808,7 @@
       const upcoming = payments.filter(p => p.date > todayStr);
       let html = '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">' +
         '<div><div class="sa-total">' + fmt(acct ? acct.balance : funded ? owed : total) + '</div>' +
-          '<div class="sa-sub">' + (acct ? 'in the family account (kept out of net worth) · ' + fmt(owed) + ' still to pay'
+          '<div class="sa-sub">' + (acct ? 'in the Kids account (kept out of net worth) · ' + fmt(owed) + ' still to pay'
             : funded ? 'still to pay of ' + fmt(total) + ' set aside'
             : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
         (funded ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>' : '<span class="pill amber">Waiting for Gentrack</span>') +
@@ -831,7 +831,7 @@
       } else {
         html += '<div class="sa-note">Planned only — nothing counts yet. ' +
           (t.gtVal > 0 ? 'Your Gentrack shares are worth about ' + fmt(t.gtVal) + ' today. ' : '') +
-          'Open a Sharesies Save account with "Family" in its name; once it is in the bank feed and the money lands, this switches on by itself.</div>';
+          'Once your Sharesies "Kids" account is in the bank feed and the money lands, this switches on by itself.</div>';
       }
       html += '<table class="sa-items"><tbody>' + (sa.items || []).map(it => {
         const left = Math.max(0, it.amount - setAsideDrawn(it, todayStr));
@@ -4344,7 +4344,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.28'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.29'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
