@@ -760,10 +760,10 @@ index 0000000..e327399
 +}
 diff --git a/src/hub-feed.ts b/src/hub-feed.ts
 new file mode 100644
-index 0000000..7cd2273
+index 0000000..b9fa546
 --- /dev/null
 +++ b/src/hub-feed.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,90 @@
 +// Local addition: read-only feed of a day's foods for the Health Hub.
 +// GET /hub-foods?date=YYYY-MM-DD   header x-hub-token: <HUB_READ_TOKEN>  (or ?token=)
 +// Two sources: foods logged BY HAND in MacroFactor (MF Nightly's recent-foods rows) and foods Claude
@@ -771,7 +771,7 @@ index 0000000..7cd2273
 +// one of Claude's that day is dropped, so nothing is counted twice. Read-only: never touches queues.
 +import { getUserTz, todayLocal } from "./db/utils";
 +
-+export interface HubFood { name: string; time: string | null; calories: number | null; protein: number | null; carbs: number | null; fat: number | null; source?: string }
++export interface HubFood { name: string; time: string | null; calories: number | null; protein: number | null; carbs: number | null; fat: number | null; source?: string; alcohol_g?: number | null }
 +export interface Dispatch { name: string; served_at_ms: number; landed_at_ms?: number | null; payload?: string | null }
 +
 +const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -793,7 +793,8 @@ index 0000000..7cd2273
 +  const n = p?.nutrients ?? {};
 +  const num = (v: unknown) => (typeof v === "number" ? v : null);
 +  return { name: String(p?.name ?? d.name ?? ""), time: localTimeOf(d.landed_at_ms, tz),
-+           calories: num(n.energy), protein: num(n.protein), carbs: num(n.carbs), fat: num(n.fat), source: "claude" };
++           calories: num(n.energy), protein: num(n.protein), carbs: num(n.carbs), fat: num(n.fat), source: "claude",
++           alcohol_g: num(n.alcohol) };
 +}
 +
 +export function hubFoods(rows: HubFood[], dispatches: Dispatch[], date: string, tz = getUserTz()) {
@@ -1745,10 +1746,10 @@ index 0000000..784ca3e
 +});
 diff --git a/tests/hub-feed.test.ts b/tests/hub-feed.test.ts
 new file mode 100644
-index 0000000..207252b
+index 0000000..ef99325
 --- /dev/null
 +++ b/tests/hub-feed.test.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,49 @@
 +import { describe, it, expect } from "vitest";
 +import { hubFoods, localDateOf, localTimeOf } from "../src/hub-feed";
 +
@@ -1789,6 +1790,15 @@ index 0000000..207252b
 +    expect(r.foods.map((f) => f.name)).toEqual(["Egg"]);
 +  });
 +});
++
++describe("hub feed: alcohol", () => {
++  it("passes a Claude entry's alcohol grams through for the Hub's drinks log", () => {
++    const wine = JSON.stringify({ name: "Sauvignon Blanc, glass (150 ml)", nutrients: { energy: 122, alcohol: 15.4 } });
++    const r = hubFoods([], [{ name: "Sauvignon Blanc, glass (150 ml)", served_at_ms: lunch, landed_at_ms: lunch, payload: wine }], "2026-11-19", TZ);
++    expect(r.foods[0].alcohol_g).toBe(15.4);
++  });
++});
++
 diff --git a/tests/totals-only.test.ts b/tests/totals-only.test.ts
 new file mode 100644
 index 0000000..e9d310e

@@ -471,3 +471,20 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   straight away (the Food tab refreshes a few seconds later). New foods show at once with MacroFactor's
   numbers; plants, fibre, ferments and processing are filled in moments later, all foods in parallel.
 
+## A focused app: weight, heart and insights (1.28.0)
+- **One page, three sections.** *Weight* (scale and trend weight vs the plan, this week's change, goal date
+  at this pace, waist, today's calories/protein/fibre), *Heart & sleep* (last night's HRV and resting heart
+  rate vs your own average, 30/90/365-day charts, the strain verdict, sleep hours and score) and *Insights*
+  (what moves your HRV, heart rate and sleep — one item per behaviour with all its effects and one action —
+  plus significant trends). It loads 4 requests instead of 17.
+- **Removed from the screen:** habits and Zone 2, training sessions, the food-entry tab and meal clock, the
+  weekly review and experiments, and the extra trend charts. **Nothing stopped collecting:** Oura, Withings,
+  Apple Health and MacroFactor still sync, and every correlation still runs on all of it.
+- **The previous app is at `/classic`** (⚙ → classic app) for connections (Oura, Withings) and anything else.
+  ⚙ also edits the weight-loss plan (start, goal, rate, waist start/goal).
+- **Drinks now come from MacroFactor.** With the wine button gone, alcoholic MacroFactor entries are copied
+  into the drinks log automatically (alcohol grams ÷ 10 = NZ standard drinks; by name for hand-logged ones;
+  after-midnight drinks count for the evening before), and deleting one in MacroFactor removes it. A finished
+  day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
+  keep both sides. Drinks you log by hand are never touched.
+

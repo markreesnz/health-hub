@@ -215,3 +215,57 @@ class ServerSpeedTests(unittest.TestCase):
             r.read()
         finally:
             srv.shutdown()
+
+
+class DrinkMirrorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        p = lambda n: os.path.join(self.tmp.name, n)
+        self.p = [mock.patch.object(server, "FOOD_FILE", p("food.json")),
+                  mock.patch.object(server, "BEHAV_FILE", p("behaviours.json")),
+                  mock.patch.object(server, "mf_push_zoe", lambda day: {"ok": True})]
+        for x in self.p:
+            x.start()
+
+    def tearDown(self):
+        for x in self.p:
+            x.stop()
+        self.tmp.cleanup()
+
+    def drinks(self, day):
+        return (server._load_behav().get(day) or {}).get("drinks") or []
+
+    def test_recognises_drinks(self):
+        std = server.mf_drink_std
+        self.assertEqual(std({"name": "Sauvignon Blanc, glass (150 ml)", "alcohol_g": 15.4}), 1.5)
+        self.assertEqual(std({"name": "Champagne, 1 glass (125 ml)"}), 1.2)
+        self.assertEqual(std({"name": "Pale ale 330 ml"}), 1.3)
+        self.assertEqual(std({"name": "Red wine"}), 1.5)
+        for name in ("Chicken breast", "Red wine vinegar", "Ginger beer", "Heineken 0.0%", "Alcohol-free beer", "Wine gums"):
+            self.assertIsNone(std({"name": name}), name)
+
+    def test_macrofactor_drinks_reach_the_drinks_log_once_and_follow_deletes(self):
+        wine = {"name": "Sauvignon Blanc, glass (150 ml)", "time": "21:29", "calories": 122, "alcohol_g": 15.4}
+        r = server.mf_apply(DAY, [food("Salmon"), wine], fake_parse)
+        self.assertEqual(r["drinks_added"], 1)
+        [d] = self.drinks(DAY)
+        self.assertEqual((d["time"], d["std"], len(d["id"])), ("21:29", 1.5, 32))
+        server.mf_apply(DAY, [food("Salmon"), wine], fake_parse)            # next sync: no duplicate
+        self.assertEqual(len(self.drinks(DAY)), 1)
+        server.add_drink({"date": DAY, "time": "18:00", "kind": "wine"})     # one logged by hand
+        r = server.mf_apply(DAY, [food("Salmon")], fake_parse)              # wine deleted in MacroFactor
+        self.assertEqual(r["drinks_removed"], 1)
+        self.assertEqual([x["time"] for x in self.drinks(DAY)], ["18:00"])  # the hand-logged one stays
+
+    def test_after_midnight_drink_counts_for_the_evening_before(self):
+        server.mf_apply(DAY, [{"name": "Gin and tonic", "time": "00:40", "calories": 120}], fake_parse)
+        self.assertEqual(self.drinks(DAY), [])
+        self.assertEqual(len(self.drinks("2026-11-18")), 1)
+
+    def test_finished_food_day_without_drinks_is_a_dry_night(self):
+        self.assertTrue(server.mf_mark_dry(DAY, [food("Salmon"), food("Kumara")]))
+        self.assertEqual(server._load_behav()[DAY]["drink"], 0)
+        self.assertFalse(server.mf_mark_dry("2026-11-18", []))                 # nothing logged: unknown, not dry
+        self.assertFalse(server.mf_mark_dry("2026-11-17", [food("Salmon"), {"name": "Pinot noir"}]))
+        server.add_drink({"date": "2026-11-16", "time": "19:00", "kind": "wine"})
+        self.assertFalse(server.mf_mark_dry("2026-11-16", [food("Salmon")]))   # never overrides a logged drink
