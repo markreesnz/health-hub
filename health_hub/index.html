@@ -33,7 +33,7 @@
   .stat b{display:block;font-size:20px} .stat span{font-size:12px;color:var(--mut)}
   .sub{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
   .metric{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-  .metric .v{font-size:30px;font-weight:700} .metric .delta{font-size:13px;font-weight:600}
+  .metric .v{font-size:30px;font-weight:700;white-space:nowrap} .metric .delta{font-size:13px;font-weight:600}
   .good{color:var(--good)} .attn{color:var(--attn)} .flat{color:var(--mut)}
   svg.chart{width:100%;height:auto;display:block;margin-top:8px}
   .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--mut);margin-top:4px}
@@ -110,9 +110,9 @@ async function getJSON(path) {
 async function load() {
   const fails = [];
   const get = (p, fb) => getJSON(p).catch(e => { fails.push(e.message); return fb; });
-  const [cut, hist, ins, ranked] = await Promise.all([
-    get("/cut", null), get(`/history?days=${Math.max(RANGE, 120)}`, {}), get("/insights", null), get("/insights/ranked", null)]);
-  D = {cut, hist: hist || {}, ins, ranked};
+  const [cut, heart, ins, ranked] = await Promise.all([
+    get("/cut", null), get(`/heart?days=${RANGE}`, null), get("/insights", null), get("/insights/ranked", null)]);
+  D = {cut, heart, ins, ranked};
   const err = document.getElementById("err");
   err.style.display = fails.length ? "block" : "none";
   err.textContent = fails.length === 4 ? "Can't reach the Health Hub — it may be restarting, or Home Assistant's sign-in has expired." : "Some data didn't load: " + fails.join(" · ");
@@ -121,35 +121,51 @@ async function load() {
 }
 
 /* ---------- small SVG line chart ---------- */
-// series: [{pts:[{t,v}], color, width, dash, dots}] ; opts: {ref:{v,label}, fmt}
+// series: [{pts:[{t,v}], color, width, dash, dots, tip}] — a point with v == null is a gap: no dot, and the
+// line breaks there. opts: {refs:[{v,color,dash,opacity}], ticks:(lo,hi)=>[values], fmt, h}
 function chart(series, opts = {}) {
   const W = 360, H = opts.h || 150, L = 34, R = 8, T = 10, B = 20;
-  const all = series.flatMap(s => s.pts).filter(p => p && p.v != null);
+  const span = series.flatMap(s => s.pts).filter(p => p && p.t);          // gaps still set the time span
+  const all = span.filter(p => p.v != null);
   if (all.length < 2) return `<div class="muted" style="padding:14px 0">Not enough data yet.</div>`;
-  const ts = all.map(p => +new Date(p.t + "T12:00:00"));
+  const ts = span.map(p => +new Date(p.t + "T12:00:00"));
   const t0 = Math.min(...ts), t1 = Math.max(...ts, t0 + 864e5);
-  let vs = all.map(p => p.v); if (opts.ref) vs.push(opts.ref.v);
-  let v0 = Math.min(...vs), v1 = Math.max(...vs); const pad = (v1 - v0 || 1) * .12; v0 -= pad; v1 += pad;
+  const refs = (opts.refs || (opts.ref ? [opts.ref] : [])).filter(r => r && r.v != null);
+  const vs = all.map(p => p.v).concat(refs.map(r => r.v));
+  let v0 = Math.min(...vs), v1 = Math.max(...vs), ticks;
+  if (opts.ticks) { ticks = opts.ticks(v0, v1); v0 = Math.min(...ticks); v1 = Math.max(...ticks); }
+  else { const pad = (v1 - v0 || 1) * .12; v0 -= pad; v1 += pad; ticks = [v0 + pad, (v0 + v1) / 2, v1 - pad]; }
   const x = t => L + (W - L - R) * ((+new Date(t + "T12:00:00")) - t0) / (t1 - t0);
-  const y = v => T + (H - T - B) * (1 - (v - v0) / (v1 - v0));
+  const y = v => T + (H - T - B) * (1 - (v - v0) / (v1 - v0 || 1));
   const f = opts.fmt || (v => num(v, 0));
   let g = "";
-  for (const v of [v0 + pad, (v0 + v1) / 2, v1 - pad]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#ECEAE4"/><text x="${L - 5}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="#86868B">${f(v)}</text>`;
-  if (opts.ref) g += `<line x1="${L}" x2="${W - R}" y1="${y(opts.ref.v)}" y2="${y(opts.ref.v)}" stroke="#B9B8B3" stroke-dasharray="3 4"/>`;
+  for (const v of ticks) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#ECEAE4"/><text x="${L - 5}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="#86868B">${f(v)}</text>`;
+  for (const r of refs) g += `<line x1="${L}" x2="${W - R}" y1="${y(r.v)}" y2="${y(r.v)}" stroke="${r.color || "#B9B8B3"}" stroke-dasharray="${r.dash || "3 4"}" opacity="${r.opacity ?? 1}"><title>${esc(r.title || "")}</title></line>`;
   for (const s of series) {
-    const p = s.pts.filter(q => q && q.v != null);
-    if (!p.length) continue;
-    if (s.dots) g += p.map(q => `<circle cx="${x(q.t).toFixed(1)}" cy="${y(q.v).toFixed(1)}" r="2.2" fill="${s.color}" opacity=".45"/>`).join("");
-    if (!s.dots || s.line) g += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""} stroke-linejoin="round" stroke-linecap="round" points="${p.map(q => `${x(q.t).toFixed(1)},${y(q.v).toFixed(1)}`).join(" ")}"/>`;
+    const pts = s.pts.filter(q => q && q.t);
+    if (s.dots) g += pts.filter(q => q.v != null).map(q => `<circle cx="${x(q.t).toFixed(1)}" cy="${y(q.v).toFixed(1)}" r="2.2" fill="${s.color}" opacity=".45">${s.tip ? `<title>${esc(s.tip(q))}</title>` : ""}</circle>`).join("");
+    if (s.dots && !s.line) continue;
+    let seg = [];                                     // one polyline per unbroken run of values
+    const flush = () => { if (seg.length > 1) g += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""} stroke-linejoin="round" stroke-linecap="round" points="${seg.join(" ")}"/>`; seg = []; };
+    for (const q of pts) { if (q.v == null) flush(); else seg.push(`${x(q.t).toFixed(1)},${y(q.v).toFixed(1)}`); }
+    flush();
   }
   const first = new Date(t0).toISOString().slice(0, 10), last = new Date(t1).toISOString().slice(0, 10);
   g += `<text x="${L}" y="${H - 4}" font-size="10" fill="#86868B">${fmtDate(first)}</text><text x="${W - R}" y="${H - 4}" font-size="10" text-anchor="end" fill="#86868B">${fmtDate(last)}</text>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
-const since = (pts, days) => { const c = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); return (pts || []).filter(p => p.t >= c); };
-function avg7(pts) {
-  return pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 6), i + 1).map(q => q.v); return {t: p.t, v: w.reduce((a, b) => a + b, 0) / w.length}; });
+// 6.47 h → "6h 28" (rounded to the minute, so 6.999 h reads "7h 00", never "6h 60")
+const hm = v => { const m = Math.round(v * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}`; };
+// whole-hour ticks covering lo..hi: every hour for a narrow range, every 2 h otherwise
+function hourTicks(lo, hi) {
+  let a = Math.floor(lo), b = Math.ceil(hi);
+  if (b - a < 2) { a -= 1; b += 1; }
+  const step = b - a > 6 ? 2 : 1;
+  a = Math.floor(a / step) * step; b = Math.ceil(b / step) * step;
+  const out = []; for (let h = Math.max(0, a); h <= b; h += step) out.push(h);
+  return out;
 }
+const since = (pts, days) => { const c = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); return (pts || []).filter(p => p.t >= c); };
 const ranges = () => `<div class="ranges">${[[30, "30d"], [90, "90d"], [365, "1y"]].map(([d, l]) => `<button class="${RANGE === d ? "on" : ""}" onclick="setRange(${d})">${l}</button>`).join("")}</div>`;
 function setRange(d) { RANGE = d; localStorage.setItem("hh_range", d); load(); }
 
@@ -201,34 +217,48 @@ async function saveWaist(e) {
 }
 
 /* ---------- Heart & sleep ---------- */
-function vsBaseline(b, unit, dec, goodDir) {
-  if (!b || b.today == null) return {v: "–", d: `<span class="muted">no reading yet</span>`};
-  const diff = b.today - b.mean, better = diff * goodDir > 0, small = Math.abs(b.z || 0) < 0.5;
-  const cls = small ? "flat" : better ? "good" : "attn";
-  return {v: num(b.today, dec), d: `<span class="delta ${cls}">${diff > 0 ? "▲" : diff < 0 ? "▼" : ""} ${num(Math.abs(diff), dec)} ${unit}</span> <span class="muted">vs your ${num(b.mean, dec)} average</span>`};
+// Everything here comes from /heart, where missing / zero nights are already gaps (null) and are left
+// out of the 7-day line (needs 4 valid nights), the 30-day average and the 90-day median (needs 60).
+const dayLabel = t => new Date(t + "T12:00:00").toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short"});
+const missingTxt = m => m && m.missing30 ? ` <span class="muted">(${m.missing30} night${m.missing30 === 1 ? "" : "s"} missing)</span>` : "";
+function vsBaselines(m, unit, goodDir) {
+  if (!m || !m.latest) return `<span class="muted">no reading yet</span>`;
+  if (m.avg30 == null) return `<span class="muted">no 30-day baseline yet</span>`;
+  const diff = m.latest.v - m.avg30, z = m.sd30 ? diff / m.sd30 : 0;
+  const cls = Math.abs(z) < 0.5 ? "flat" : diff * goodDir > 0 ? "good" : "attn";
+  const arrow = Math.round(diff) > 0 ? "▲" : Math.round(diff) < 0 ? "▼" : "";
+  const base90 = m.median90 != null ? ` · 90-day ${num(m.median90, 0)}` : "";
+  return `<span class="delta ${cls}">${arrow} ${num(Math.abs(diff), 0)} ${unit}</span> <span class="muted">vs 30-day ${num(m.avg30, 0)}${base90}</span>${missingTxt(m)}`;
 }
 function renderHeart() {
-  const el = document.getElementById("heart"), h = D.hist, ins = D.ins || {}, b = ins.baselines || {};
-  const hrv = vsBaseline(b.hrv, "ms", 0, 1), rhr = vsBaseline(b.resting_hr, "bpm", 0, -1);
+  const el = document.getElementById("heart"), hd = D.heart, ins = D.ins || {};
+  if (!hd) { el.innerHTML = `<div class="label">Heart &amp; sleep</div><div class="muted">Couldn't load heart data.</div>`; return; }
   const rt = ins.readiness_trend || {};
   const tone = rt.tone === "bad" ? "attn" : rt.tone === "good" ? "good" : "";
   const verdict = rt.verdict ? `<div class="status ${tone}">${esc(rt.note || rt.verdict)}</div>` : "";
-  const sl = since(h.sleep, RANGE), sc = since(h.sleep_score, RANGE);
-  const lastSleep = (h.sleep || []).slice(-1)[0], lastScore = (h.sleep_score || []).slice(-1)[0];
-  const sleep30 = since(h.sleep, 30).map(p => p.v);
-  const sleepAvg = sleep30.length ? sleep30.reduce((a, c) => a + c, 0) / sleep30.length : null;
-  const block = (title, x, pts, color, fmt) => `<div class="sub"><div class="metric"><div><div class="label" style="margin:0">${title}</div>${x.d}</div><div class="v">${x.v}</div></div>
-      ${chart([{pts: since(pts, RANGE), color, dots: true}, {pts: avg7(since(pts, RANGE)), color, width: 2.5}], {fmt})}</div>`;
-  const hrsFmt = v => { const hh = Math.floor(v), mm = Math.round((v - hh) * 60); return `${hh}h ${String(mm).padStart(2, "0")}`; };
+  const when = (title, m) => !m || !m.latest ? title : m.latest.t === hd.today ? `${title} · last night` : `${title} · ${dayLabel(m.latest.t)}`;
+  const block = (key, title, unit, goodDir, color) => {
+    const m = hd[key] || {};
+    const base = m.median90 != null ? [{v: m.median90, color, dash: "2 5", opacity: .55, title: `90-day median ${num(m.median90, 0)} ${unit}`}] : [];
+    return `<div class="sub"><div class="metric"><div><div class="label" style="margin:0">${when(title, m)}</div>${vsBaselines(m, unit, goodDir)}</div>
+        <div class="v">${m.latest ? num(m.latest.v, 0) : "–"}</div></div>
+      ${chart([{pts: m.series || [], color, dots: true, tip: q => `${dayLabel(q.t)} · ${num(q.v, 0)} ${unit}`},
+               {pts: m.roll7 || [], color, width: 2.5}], {refs: base})}</div>`;
+  };
+  const sl = hd.sleep || {}, sc = hd.sleep_score || {};
+  const goal = (D.cut && D.cut.settings && D.cut.settings.sleep_goal_h) || 7;
+  const scoreTxt = sc.latest && sl.latest && sc.latest.t === sl.latest.t ? ` · sleep score ${num(sc.latest.v, 0)}` : "";
   el.innerHTML = `<div class="label">Heart &amp; sleep</div>${ranges()}${verdict}
-    ${block("HRV · last night", hrv, h.hrv, "#3E8E6A")}
-    ${block("Resting heart rate", rhr, h.resting_hr, "#C0613A")}
-    <div class="sub"><div class="metric"><div><div class="label" style="margin:0">Sleep · last night</div>
-        <span class="muted">${sleepAvg != null ? `30-day average ${hrsFmt(sleepAvg)}` : ""}${lastScore ? ` · sleep score ${lastScore.v}` : ""}</span></div>
-      <div class="v">${lastSleep ? hrsFmt(lastSleep.v) : "–"}</div></div>
-      ${chart([{pts: sl, color: "#5a7fb0", dots: true}, {pts: avg7(sl), color: "#5a7fb0", width: 2.5}], {ref: {v: (D.cut && D.cut.settings && D.cut.settings.sleep_goal_h) || 7}, fmt: v => num(v, 1)})}
-      <div class="legend"><span><i style="background:#5a7fb0"></i>7-day average</span><span><i style="background:#B9B8B3"></i>${num((D.cut && D.cut.settings && D.cut.settings.sleep_goal_h) || 7, 0)} h goal</span></div></div>
-    <div class="legend" style="margin-top:10px">Lines are 7-day averages; dots are nightly readings. Green = better than your normal, orange = worse.</div>`;
+    ${block("hrv", "HRV", "ms", 1, "#3E8E6A")}
+    ${block("resting_hr", "Resting heart rate", "bpm", -1, "#C0613A")}
+    <div class="sub"><div class="metric"><div><div class="label" style="margin:0">${when("Sleep", sl)}</div>
+        <span class="muted">${sl.avg30 != null ? `30-day average ${hm(sl.avg30)}` : "no 30-day average yet"}${scoreTxt}</span>${missingTxt(sl)}</div>
+      <div class="v">${sl.latest ? hm(sl.latest.v) : "–"}</div></div>
+      ${chart([{pts: sl.series || [], color: "#5a7fb0", dots: true, tip: q => `${dayLabel(q.t)} · ${hm(q.v)}`},
+               {pts: sl.roll7 || [], color: "#5a7fb0", width: 2.5}],
+              {refs: [{v: goal, title: `${hm(goal)} goal`}], ticks: hourTicks, fmt: v => `${v}h`})}
+      <div class="legend"><span><i style="background:#5a7fb0"></i>7-day average</span><span><i style="background:#B9B8B3"></i>${hm(goal).replace(" 00", "")} goal</span></div></div>
+    <div class="legend" style="margin-top:10px">Lines are 7-day averages (shown once a week has 4+ nights); dots are nightly readings; faint dashes are your 90-day median. Missing or zero nights are gaps. Green = better than your 30-day normal, orange = worse.</div>`;
 }
 
 /* ---------- Insights ---------- */
