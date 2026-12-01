@@ -1,3 +1,7 @@
+## 1.0.15
+
+- Verify Finance 2.0.27. Adds the excluded category Family set-aside and includes the family Sharesies account balance in plan totals (family_set_aside_account).
+
 ## 1.0.14
 
 - Verify Finance 2.0.26 (Sharesies Save accounts from the bank feed).

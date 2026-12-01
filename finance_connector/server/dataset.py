@@ -143,8 +143,10 @@ def totals(state):
     ks = n('ks_balance')
     westpac = n('westpac_td_jun18') + n('westpac_td_jun20')
     gt = n('gentrack_shares') * n('gentrack_price')
-    total = b1 + b2 + b3 + ks + westpac + gt + n('property_nottingham')
-    return {k: money(v) for k, v in {'cash_bucket': b1, 'cash_bucket_simplicity_cash_fund': reserve_cash_fund, 'cash_bucket_in_transit': reserve_in_transit, 'bridge_bucket': b2, 'long_term_bucket': b3, 'long_term_balanced_pool': balanced_pool, 'long_term_conservative_cash_pending': other_vehicles, 'kiwisaver': ks, 'fund_switch_pending': not_left + in_flight, 'other_pending_funds': max(0, pending_value - reserve_in_transit_addition), 'westpac_term_deposits': westpac, 'gentrack_value': gt, 'nottingham_estimate': n('property_nottingham'), 'plan_total_excluding_primary_home': total, 'plan_total_excluding_kiwisaver_and_primary_home': total - ks}.items()}
+    # The family set-aside account (Sharesies) once it exists: committed money, counted once.
+    family = float((state.get('familyAccount') or {}).get('balance') or 0)
+    total = b1 + b2 + b3 + ks + westpac + gt + family + n('property_nottingham')
+    return {k: money(v) for k, v in {'cash_bucket': b1, 'cash_bucket_simplicity_cash_fund': reserve_cash_fund, 'cash_bucket_in_transit': reserve_in_transit, 'bridge_bucket': b2, 'long_term_bucket': b3, 'long_term_balanced_pool': balanced_pool, 'long_term_conservative_cash_pending': other_vehicles, 'kiwisaver': ks, 'fund_switch_pending': not_left + in_flight, 'other_pending_funds': max(0, pending_value - reserve_in_transit_addition), 'westpac_term_deposits': westpac, 'gentrack_value': gt, 'family_set_aside_account': family, 'nottingham_estimate': n('property_nottingham'), 'plan_total_excluding_primary_home': total, 'plan_total_excluding_kiwisaver_and_primary_home': total - ks}.items()}
 
 
 def accounts(state):

@@ -183,7 +183,7 @@ test('family commitments: seeded once, budget changes wait for their date and fo
   const grab=name=>{const i=src.indexOf('  function '+name+'(');const j=src.indexOf('\n  }\n',i);assert.ok(i>=0&&j>i,name);return src.slice(i,j+4);};
   const run=(state,today)=>{const c={state};vm.createContext(c);
     vm.runInContext('function todayISO(){return '+JSON.stringify(today)+';}function parseISO(s){return new Date(s+"T00:00:00");}function pad2(n){return n<10?"0"+n:""+n;}'+
-      grab('setAsideDrawn')+grab('setAsideRemaining')+grab('applyScheduledBudgets')+';result={changed:applyScheduledBudgets(),remaining:setAsideRemaining()};',c);return c.result;};
+      grab('itemPayments')+grab('setAsideDrawn')+grab('setAsideOwed')+grab('setAsideRemaining')+grab('applyScheduledBudgets')+';result={changed:applyScheduledBudgets(),remaining:setAsideRemaining()};',c);return c.result;};
   const st=clone(seeded); st.categoryAnnualForecast={'Family payments':{amount:1267.5,period:'fortnight'}};
   assert.equal(run(st,'2026-12-29').changed,false);
   assert.equal(run(st,'2027-03-05').changed,true);
@@ -192,8 +192,8 @@ test('family commitments: seeded once, budget changes wait for their date and fo
   st.setAside.status='funded';
   const r=run(st,'2027-03-05');
   assert.equal(st.categoryAnnualForecast['Family payments'].amount,150);
-  // Felix paid, one month of child support + dog, ~2 of 24 months of Isobel's fees
-  assert.ok(r.remaining<83350-9000-1575 && r.remaining>83350-9000-1575-3000, String(r.remaining));
+  // Felix paid, one month of child support + dog, and the January term of Isobel's fees (1 of 8)
+  assert.equal(Math.round(r.remaining),83350-9000-1575-4175);
 });
 test('Sharesies balances: seeded once and the cash float includes the Simplicity Cash Fund', () => {
   const st={...initial(),schemaVersion:1,b1_float:50268.73,migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,commitments_nov2026:true}};
@@ -203,6 +203,20 @@ test('Sharesies balances: seeded once and the cash float includes the Simplicity
   assert.equal(r.acctActualBalance.Accruals.amount,6312.95);
   r.sharesies.bucket1=20000; const again=migrations().applyMigrations(r);
   assert.equal(again.sharesies.bucket1,20000);   // never re-seeded over Mark's later entries
+});
+test('family account: commitments kept out of drawdown are capped at its balance', () => {
+  const src=fs.readFileSync(__dirname+'/app.js','utf8');
+  const grab=name=>{const i=src.indexOf('  function '+name+'(');const j=src.indexOf('\n  }\n',i);assert.ok(i>=0&&j>i,name);return src.slice(i,j+4);};
+  const seeded=migrations().applyMigrations(clone({...initial(),schemaVersion:1,migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,sharesies_dec2026:true}}));
+  const run=(state,today)=>{const c={state};vm.createContext(c);
+    vm.runInContext('function todayISO(){return '+JSON.stringify(today)+';}function pad2(n){return n<10?"0"+n:""+n;}'+
+      grab('itemPayments')+grab('setAsideDrawn')+grab('setAsideOwed')+grab('setAsideRemaining')+';result={owed:setAsideOwed(),kept:setAsideRemaining()};',c);return c.result;};
+  const st=clone(seeded); st.setAside.status='funded';
+  assert.equal(run(st,'2026-12-20').kept,83350);
+  st.familyAccount={balance:60000,asOf:'2026-12-20'};
+  assert.equal(run(st,'2026-12-20').kept,60000);      // can't keep more than the account holds
+  st.familyAccount.balance=90000;
+  assert.equal(run(st,'2026-12-20').kept,83350);      // the surplus counts as ordinary capital
 });
 test('versioned migration preserves explicit zero and is idempotent', () => {
   const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/migrations.js','utf8'),context);

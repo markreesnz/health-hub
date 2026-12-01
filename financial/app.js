@@ -32,6 +32,7 @@
     { name: 'Transfer', excluded: true },
     { name: 'Investing', excluded: true },
     { name: 'Income', excluded: true },
+    { name: 'Family set-aside', excluded: true },  // paid from the family Sharesies account: committed money, not spending
     { name: 'Reimbursable', excluded: true }  // shared costs to be paid back (e.g. Sarah's half) — net of expense & repayment = what you're owed
   ];
   const EXCLUDED_CATS = new Set(CATEGORIES.filter(c => c.excluded).map(c => c.name));
@@ -201,8 +202,10 @@
   const SHARESIES_ACCOUNTS = [['bucket1', 'Sharesies Bucket 1'], ['savings', 'Sharesies Savings'], ['accruals', 'Sharesies Accruals']];
   // Akahu names them "Mark Rees' Bucket 1", "Mark Rees' Savings" and "Mark Rees' Accurals" (the BNZ
   // spelling carried over). Order matters: Bucket 1 and Accruals before the broader "saving".
-  const SHARESIES_FEED = [[/bucket\s*1/i, 'bucket1'], [/accru|accur/i, 'accruals'], [/saving/i, 'savings']];
-  const SHARESIES_SOURCE = { savings: 'Savings', accruals: 'Accruals' };
+  // A Sharesies account with "Family" in its name holds the family set-aside (checked first, so a
+  // name like "Family Savings" isn't read as the Savings account).
+  const SHARESIES_FEED = [[/family|commitment|set.?aside/i, 'family'], [/bucket\s*1/i, 'bucket1'], [/accru|accur/i, 'accruals'], [/saving/i, 'savings']];
+  const SHARESIES_SOURCE = { savings: 'Savings', accruals: 'Accruals', family: 'Family set-aside' };
   function sharesiesKey(acct) {
     if (!acct || (acct.connection && acct.connection.name) !== 'Sharesies') return null;
     const hit = SHARESIES_FEED.find(([re]) => re.test(acct.name || ''));
@@ -441,7 +444,8 @@
   function snapshotNwExtra() {
     return (+state.property_nottingham||0)
       + ((+state.gentrack_shares||0) * (+state.gentrack_price||0))
-      + (+state.westpac_td_jun18||0) + (+state.westpac_td_jun20||0);
+      + (+state.westpac_td_jun18||0) + (+state.westpac_td_jun20||0)
+      + (+(state.familyAccount && state.familyAccount.balance) || 0);
   }
 
   // Money in transit to Simplicity is tracked as b2_pending {amount, baseline}. Any rise in the
@@ -510,10 +514,12 @@
     const shares = gtVal;
     const nottingham = +state.property_nottingham||0;
     // Total investable (excl. primary residence) — matches original plan's $6.23M figure
-    const investable = buckets + preBucket + shares + nottingham;
+    // The family set-aside account (Sharesies), once it exists.
+    const family = +(state.familyAccount && state.familyAccount.balance) || 0;
+    const investable = buckets + preBucket + shares + nottingham + family;
     // Pre-65 pool (everything except KiwiSaver, which unlocks at 65)
     const preKs = investable - ks;
-    return { b1, b2, b2_balanced, b2_cash, b2_pending, conservative, bridgeVehicles, balancedPool, b3, ks, switchInTransit: sw.notYetLeft + sw.inFlight, westpac, gtVal, shares, preBucket, nottingham, total: investable, preKs };
+    return { b1, b2, b2_balanced, b2_cash, b2_pending, conservative, bridgeVehicles, balancedPool, b3, ks, switchInTransit: sw.notYetLeft + sw.inFlight, westpac, gtVal, shares, preBucket, nottingham, family, total: investable, preKs };
   }
 
   // ========== Amortization ==========
@@ -728,30 +734,47 @@
   // ========== Family commitments: set-aside and scheduled budget changes ==========
   // The set-aside is money committed to agreed family costs. Until it is funded it is only a plan;
   // once funded, what is still to be paid (by schedule) is kept out of the drawdown capital.
-  function setAsideDrawn(item, todayStr) {
+  // An item's scheduled payments as {date, amount}. Termly fees fall in early Jan, Apr, Jul and Oct.
+  function itemPayments(item) {
     const sc = item.schedule || {};
-    if (sc.type === 'once') return sc.date <= todayStr ? item.amount : 0;
+    if (sc.type === 'once') return [{ date: sc.date, amount: item.amount }];
     if (sc.type === 'monthly') {
       const [y, m] = sc.start.split('-').map(Number);
-      let n = 0;
-      for (let i = 0; i < sc.count; i++) {
+      return Array.from({ length: sc.count }, (_, i) => {
         const d = new Date(y, m - 1 + i, 1);
-        if (d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-01' <= todayStr) n++;
-      }
-      return Math.min(item.amount, n * sc.each);
+        return { date: d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-01', amount: sc.each };
+      });
     }
     if (sc.type === 'spread') {
-      const span = parseISO(sc.end) - parseISO(sc.start);
-      const done = Math.min(1, Math.max(0, (parseISO(todayStr) - parseISO(sc.start)) / span));
-      return item.amount * done;
+      const terms = [];
+      for (let yr = +sc.start.slice(0, 4); yr <= +sc.end.slice(0, 4); yr++)
+        ['01-05', '04-01', '07-01', '10-01'].forEach(md => { const d = yr + '-' + md; if (d >= sc.start && d <= sc.end) terms.push(d); });
+      return terms.map(d => ({ date: d, amount: item.amount / terms.length }));
     }
-    return 0;
+    return [];
   }
+  function setAsideDrawn(item, todayStr) {
+    return Math.min(item.amount, itemPayments(item).reduce((sum, p) => sum + (p.date <= todayStr ? p.amount : 0), 0));
+  }
+  function setAsideOwed() {
+    const sa = state.setAside;
+    if (!sa) return 0;
+    const todayStr = todayISO();
+    return (sa.items || []).reduce((sum, it) => sum + Math.max(0, it.amount - setAsideDrawn(it, todayStr)), 0);
+  }
+  // What to keep out of drawdown capital: the commitments still owed, once funded. With a family
+  // account, no more than its balance (any surplus in it is ordinary capital).
   function setAsideRemaining() {
     const sa = state.setAside;
     if (!sa || sa.status !== 'funded') return 0;
-    const todayStr = todayISO();
-    return (sa.items || []).reduce((sum, it) => sum + Math.max(0, it.amount - setAsideDrawn(it, todayStr)), 0);
+    const owed = setAsideOwed();
+    return state.familyAccount ? Math.min(owed, +state.familyAccount.balance || 0) : owed;
+  }
+  // Every scheduled payment across the set-aside, oldest first.
+  function setAsidePayments() {
+    return ((state.setAside || {}).items || [])
+      .flatMap(it => itemPayments(it).map(p => ({ date: p.date, label: it.label, amount: p.amount, id: it.id })))
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
   // Apply each scheduled budget change once its date has come (and, for the ones tied to the
   // set-aside, once it is funded). Returns true when a budget changed.
@@ -780,30 +803,61 @@
     else {
       const funded = sa.status === 'funded';
       const total = (sa.items || []).reduce((s2, it) => s2 + it.amount, 0);
-      const remaining = setAsideRemaining();
+      const owed = setAsideOwed();
+      const acct = state.familyAccount;
       const t = totalsFromState();
+      const payments = setAsidePayments();
+      const upcoming = payments.filter(p => p.date > todayStr);
       let html = '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">' +
-        '<div><div class="sa-total">' + fmt(funded ? remaining : total) + '</div>' +
-          '<div class="sa-sub">' + (funded ? 'still to pay of ' + fmt(total) + ' set aside' : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
-        (funded
-          ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>'
-          : '<span class="pill amber">Waiting for Gentrack</span>') +
+        '<div><div class="sa-total">' + fmt(acct ? acct.balance : funded ? owed : total) + '</div>' +
+          '<div class="sa-sub">' + (acct ? 'in the family account · ' + fmt(owed) + ' still to pay'
+            : funded ? 'still to pay of ' + fmt(total) + ' set aside'
+            : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
+        (funded ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>' : '<span class="pill amber">Waiting for Gentrack</span>') +
       '</div>';
-      if (funded) {
-        const paidPct = total > 0 ? Math.min(100, (total - remaining) / total * 100) : 0;
+      // Coverage: walk the remaining schedule against the account balance.
+      if (acct) {
+        let left = +acct.balance || 0, coveredTo = null;
+        for (const p of upcoming) { if (left + 0.005 < p.amount) break; left -= p.amount; coveredTo = p.date; }
+        const short = owed - (+acct.balance || 0);
+        const allCovered = upcoming.length > 0 && coveredTo === upcoming[upcoming.length - 1].date;
+        html += '<div class="sa-cover ' + (short > 0.5 ? 'short' : 'ok') + '">' +
+          (short > 0.5
+            ? fmt(short) + ' short · covers payments to ' + (coveredTo ? dm(coveredTo) : 'none yet')
+            : 'All payments covered' + (allCovered ? ' to ' + dm(coveredTo) : '') + (short < -0.5 ? ' · ' + fmt(-short) + ' spare' : '')) +
+          '</div>';
+      } else if (funded) {
+        const paidPct = total > 0 ? Math.min(100, (total - owed) / total * 100) : 0;
         html += '<div class="sa-bar"><div style="width:' + paidPct + '%"></div></div>' +
-          '<div class="sa-note">Paid out by schedule: ' + fmt(total - remaining) + '. The rest is kept out of your drawdown capital.</div>';
+          '<div class="sa-note">Paid out by schedule: ' + fmt(total - owed) + '. The rest is kept out of your drawdown capital.</div>';
       } else {
         html += '<div class="sa-note">Planned only — nothing counts yet. ' +
-          (t.gtVal > 0 ? 'Your Gentrack shares are worth about ' + fmt(t.gtVal) + ' today.' : '') + '</div>';
+          (t.gtVal > 0 ? 'Your Gentrack shares are worth about ' + fmt(t.gtVal) + ' today. ' : '') +
+          'Open a Sharesies Save account with "Family" in its name; once it is in the bank feed and the money lands, this switches on by itself.</div>';
       }
       html += '<table class="sa-items"><tbody>' + (sa.items || []).map(it => {
-        const left = funded ? Math.max(0, it.amount - setAsideDrawn(it, todayStr)) : it.amount;
-        return '<tr><td>' + escapeHtml(it.label) + '<div class="src">' + escapeHtml(it.when) + '</div></td>' +
+        const left = Math.max(0, it.amount - setAsideDrawn(it, todayStr));
+        const editable = it.schedule && it.schedule.type === 'monthly';
+        return '<tr><td>' + escapeHtml(it.label) + '<div class="src">' + escapeHtml(it.when) +
+            (editable ? ' · <a href="#" class="sa-edit" data-id="' + escapeHtml(it.id) + '">change amount</a>' : '') + '</div></td>' +
           '<td class="num">' + (funded ? fmt(left) + '<div class="src">of ' + fmt(it.amount) + '</div>' : fmt(it.amount)) + '</td></tr>';
       }).join('') + '</tbody></table>';
+      // Next 90 days of scheduled payments.
+      const horizon = isoShift(todayStr, 90);
+      const soon = upcoming.filter(p => p.date <= horizon);
+      html += '<div class="sa-heading">Next 90 days</div>' + (soon.length
+        ? soon.map(p => '<div class="sa-change"><div>' + escapeHtml(p.label.replace(/, \$[\d,]+\/mo$/, '')) + '<div class="src">' + dm(p.date) + '</div></div><div class="num">' + fmt(p.amount) + '</div></div>').join('')
+        : '<div class="sa-note">Nothing due — payments start ' + (upcoming[0] ? dm(upcoming[0].date) : '—') + '.</div>');
+      // Actual payments from the family account.
+      const paid = (state.transactions || []).filter(x => x.source === 'Family set-aside' && x.amount < 0 && x.date >= (sa.fundedOn || ''));
+      if (acct) {
+        const paidTotal = paid.reduce((s2, x) => s2 - x.amount, 0);
+        const due = payments.filter(p => p.date <= todayStr && p.date >= (sa.fundedOn || '')).reduce((s2, p) => s2 + p.amount, 0);
+        html += '<div class="sa-heading">Paid from the account</div><div class="sa-note">' + fmt(paidTotal) + ' paid since funding' +
+          (due > 0 ? ' · ' + fmt(due) + ' was scheduled' : '') + (paid.length ? ' · last ' + dm(paid.map(x => x.date).sort().pop()) : '') + '</div>';
+      }
       html += funded
-        ? '<button class="btn sm" id="setAsideUnfund">Undo funding</button>'
+        ? (acct ? '' : '<button class="btn sm" id="setAsideUnfund">Undo funding</button>')
         : '<button class="btn sm primary" id="setAsideFund">Gentrack paid — fund set-aside</button>';
       wrap.innerHTML = html;
     }
@@ -3139,6 +3193,7 @@
       { name: 'Bucket 4 — KiwiSaver',     value: t.ks,                color: '#a855f7', group: 'Investable' },
       { name: 'LTI Tranche 1 (vesting)',  value: +state.lti_tranche1_net||0, color: '#fb923c', group: 'Pending' },
       { name: 'Gentrack shares ($' + (+state.gentrack_price||0).toFixed(2) + ')', value: gtVal, color: '#ec4899', group: 'Shares' },
+      { name: 'Family set-aside (Sharesies)', value: t.family, color: '#14b8a6', group: 'Committed' },
       { name: '21 Nottingham St',         value: +state.property_nottingham||0, color: '#6b7280', group: 'Property' }
     ].filter(c => (c.value || 0) > 0);
     const total = components.reduce((s, c) => s + c.value, 0);
@@ -4066,7 +4121,16 @@
       const key = sharesiesKey(x);
       if (key && fed[key] == null && x.balance && typeof x.balance.current === 'number') fed[key] = x.balance.current;
     });
-    if (SHARESIES_ACCOUNTS.every(([key]) => fed[key] != null)) state.sharesies = Object.assign(fed, { asOf: today, fed: true });
+    if (SHARESIES_ACCOUNTS.every(([key]) => fed[key] != null)) state.sharesies = Object.assign({ bucket1: fed.bucket1, savings: fed.savings, accruals: fed.accruals }, { asOf: today, fed: true });
+    if (fed.family != null) {
+      state.familyAccount = { balance: fed.family, asOf: today };
+      // The set-aside counts as funded once real money is in its account (the Gentrack proceeds).
+      const sa = state.setAside;
+      if (sa && sa.status !== 'funded' && fed.family > 0) {
+        sa.status = 'funded'; sa.fundedOn = today; sa.fundedAmount = fed.family;
+        applyScheduledBudgets();
+      }
+    }
     if (state.sharesies) applySharesiesBalances();
     else {
       const bnzB1 = accounts.find(x => (x.connection && x.connection.name) === 'BNZ' && x.name === 'Bucket 1');
@@ -4133,7 +4197,8 @@
       const payee = (tx.merchant && tx.merchant.name) || tx.description || '(unknown)';
       const row = { date, amount, payee, description: tx.description || '', source };
       if (existingIds.has('akahu_' + tx._id) || existingFuzzy.has(dedupeKey(row))) return;
-      const category = state.payeeOverrides[payeeKey(payee)] || autoCategorise(payee, tx.description || '');
+      const category = source === 'Family set-aside' ? 'Family set-aside'
+        : state.payeeOverrides[payeeKey(payee)] || autoCategorise(payee, tx.description || '');
       state.transactions.push({ id: 'akahu_' + tx._id, date, amount, payee, description: tx.description || '', category, source, importedAt: importDate });
       existingIds.add('akahu_' + tx._id);
       added++;
@@ -4282,7 +4347,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.26'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.27'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4360,6 +4425,17 @@
       if (!confirm('Has the Gentrack sale paid out? This marks ' + fmt(total) + ' as set aside, keeps it out of your drawdown capital and lets the scheduled budget changes go ahead.')) return;
       sa.status = 'funded'; sa.fundedOn = todayISO(); sa.fundedAmount = total;
       applyScheduledBudgets(); saveState(); render();
+    } else if (e.target.classList && e.target.classList.contains('sa-edit')) {
+      e.preventDefault();
+      const it = (sa.items || []).find(x => x.id === e.target.dataset.id);
+      if (!it || !it.schedule || it.schedule.type !== 'monthly') return;
+      const v = prompt('New monthly amount for "' + it.label.replace(/, \$[\d,]+\/mo$/, '') + '" (applies to every payment in the schedule):', it.schedule.each);
+      const each = Number(v);
+      if (v == null || !Number.isFinite(each) || each < 0) return;
+      it.schedule.each = each;
+      it.amount = Math.round(each * it.schedule.count * 100) / 100;
+      it.label = it.label.replace(/\$[\d,]+\/mo$/, '$' + each.toLocaleString('en-NZ') + '/mo');
+      saveState(); render();
     } else if (e.target.id === 'setAsideUnfund') {
       if (!confirm('Mark the set-aside as not funded? Budget changes already applied stay as they are.')) return;
       sa.status = 'planned'; sa.fundedOn = null; sa.fundedAmount = null;

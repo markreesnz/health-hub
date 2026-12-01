@@ -22,7 +22,7 @@ BACKUP_DIR  = os.path.join(DATA_DIR, "backups")
 # merges any dates it doesn't already have into its own history on load.
 AUTO_SNAP_FILE = os.path.join(DATA_DIR, "auto-snapshots.json")
 
-VERSION = "2.0.26"
+VERSION = "2.0.27"
 STORE = StateStore(DATA_DIR)
 
 # Bank names and roles match the dashboard. Empty funds must stay empty.
@@ -530,6 +530,7 @@ def build_snapshot():
         return float(current) if isinstance(current, (int, float)) else None
     b1_savings = next((v for v in (balance_of(c, p) for c, p in B1_SAVINGS) if v is not None), None)
     cash_fund = balance_of("Simplicity", re.compile(r"^Cash Fund$"))
+    family = balance_of("Sharesies", re.compile(r"family|commitment|set.?aside", re.I))
     if b1_savings is not None:
         bal["b1_float"] = round(b1_savings + (cash_fund if cash_fund is not None else float(s.get("b1_cash_fund") or 0)), 2)
     def n(key):
@@ -554,7 +555,7 @@ def build_snapshot():
         "b2": max(0, n("conservative_balance") - shift) + n("b2_cash") + pending,
         "b3": n("b3_balance") + n("b2_balance") + shift + flight, "ks": n("ks_balance"),
         "nwExtra": n("property_nottingham") + n("gentrack_shares") * n("gentrack_price")
-                   + n("westpac_td_jun18") + n("westpac_td_jun20"),
+                   + n("westpac_td_jun18") + n("westpac_td_jun20") + (family if family is not None else 0),
         "auto": True,
     }
 

@@ -1,6 +1,6 @@
 {
-  "app_version": "2.0.26",
-  "app_sha256": "6910d5edc482b4ab5bc077faf17d4ce69d1e2d9dcf97ea9a8acd2845e1501a9f",
+  "app_version": "2.0.27",
+  "app_sha256": "85c4f54c8185c0aca4585adafaa87f067ed832f602a68d36ad4dfd422849cc07",
   "categories": [
     {
       "name": "Groceries",
@@ -154,6 +154,11 @@
     },
     {
       "name": "Income",
+      "excluded": true,
+      "oneOff": false
+    },
+    {
+      "name": "Family set-aside",
       "excluded": true,
       "oneOff": false
     },

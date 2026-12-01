@@ -1,3 +1,8 @@
+## 2.0.27
+
+- Ready for a Sharesies account for family commitments: any Sharesies account with "Family" in its name is picked up from the bank feed. Its balance counts in net worth (Composition shows "Family set-aside"), the set-aside marks itself funded when money lands there, and payments from it are imported under a new excluded category, Family set-aside, so they never count as everyday spending. Only the commitments still owed (capped at the account balance) are kept out of drawdown capital; any surplus counts as ordinary capital.
+- Family tab: coverage against the remaining schedule ("all payments covered to …" or "$X short"), the next 90 days of payments, what has actually been paid from the account, and a "change amount" link on the monthly items (for an agreed child support figure). Isobel's fees now draw down by school term rather than evenly.
+
 ## 2.0.26
 
 - Sharesies Save accounts now come from the bank feed ("Mark Rees' Bucket 1", "Mark Rees' Savings", "Mark Rees' Accurals"). Their balances refresh on each sync, Savings and Accruals transactions are imported under those sources, and the manual Sharesies fields give way to a note once the feed has all three.
