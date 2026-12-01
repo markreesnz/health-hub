@@ -1,3 +1,7 @@
+## 1.0.18
+
+- Verify Finance 2.0.30 (Family tab redesign; no data or calculation changes).
+
 ## 1.0.17
 
 - Verify Finance 2.0.29 (matches the Sharesies Kids account as the family set-aside).

@@ -790,86 +790,100 @@
     return changed;
   }
   function renderCommitments() {
-    const wrap = document.getElementById('setAsideBody');
-    const list = document.getElementById('budgetChangesBody');
-    if (!wrap || !list) return;
+    const card = document.getElementById('famCard');
+    const bucket = document.getElementById('famBucket');
+    const upEl = document.getElementById('famUpcoming');
+    const chEl = document.getElementById('famChanges');
+    if (!card || !bucket || !upEl || !chEl) return;
     const sa = state.setAside;
     const todayStr = todayISO();
     const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     const dm = iso => { const d = parseISO(iso); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); };
-    if (!sa) { wrap.innerHTML = ''; }
+    const short = s2 => s2.replace(/, \$[\d,]+\/mo$/, '');
+    if (!sa) { card.innerHTML = ''; bucket.innerHTML = ''; upEl.innerHTML = ''; }
     else {
       const funded = sa.status === 'funded';
       const total = (sa.items || []).reduce((s2, it) => s2 + it.amount, 0);
       const owed = setAsideOwed();
       const acct = state.familyAccount;
-      const t = totalsFromState();
       const payments = setAsidePayments();
       const upcoming = payments.filter(p => p.date > todayStr);
-      let html = '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">' +
-        '<div><div class="sa-total">' + fmt(acct ? acct.balance : funded ? owed : total) + '</div>' +
-          '<div class="sa-sub">' + (acct ? 'in the Kids account (kept out of net worth) · ' + fmt(owed) + ' still to pay'
-            : funded ? 'still to pay of ' + fmt(total) + ' set aside'
-            : 'to set aside from the ' + escapeHtml(sa.source)) + '</div></div>' +
-        (funded ? '<span class="pill green">Funded ' + dm(sa.fundedOn) + '</span>' : '<span class="pill amber">Waiting for Gentrack</span>') +
-      '</div>';
-      // Coverage: walk the remaining schedule against the account balance.
+      // Coverage of the remaining schedule by the Kids balance.
+      let coveredTo = null, gap = 0;
       if (acct) {
-        let left = +acct.balance || 0, coveredTo = null;
+        let left = +acct.balance || 0;
         for (const p of upcoming) { if (left + 0.005 < p.amount) break; left -= p.amount; coveredTo = p.date; }
-        const short = owed - (+acct.balance || 0);
-        const allCovered = upcoming.length > 0 && coveredTo === upcoming[upcoming.length - 1].date;
-        html += '<div class="sa-cover ' + (short > 0.5 ? 'short' : 'ok') + '">' +
-          (short > 0.5
-            ? fmt(short) + ' short · covers payments to ' + (coveredTo ? dm(coveredTo) : 'none yet')
-            : 'All payments covered' + (allCovered ? ' to ' + dm(coveredTo) : '') + (short < -0.5 ? ' · ' + fmt(-short) + ' spare' : '')) +
-          '</div>';
-      } else if (funded) {
-        const paidPct = total > 0 ? Math.min(100, (total - owed) / total * 100) : 0;
-        html += '<div class="sa-bar"><div style="width:' + paidPct + '%"></div></div>' +
-          '<div class="sa-note">Paid out by schedule: ' + fmt(total - owed) + '. The rest is kept out of your drawdown capital.</div>';
-      } else {
-        html += '<div class="sa-note">Planned only — nothing counts yet. ' +
-          (t.gtVal > 0 ? 'Your Gentrack shares are worth about ' + fmt(t.gtVal) + ' today. ' : '') +
-          'Once your Sharesies "Kids" account is in the bank feed and the money lands, this switches on by itself.</div>';
+        gap = owed - (+acct.balance || 0);
       }
-      html += '<table class="sa-items"><tbody>' + (sa.items || []).map(it => {
+      const state3 = !funded ? 'amber' : gap > 0.5 ? 'red' : 'green';
+      const fill = state3 === 'red' ? '#ef4444' : state3 === 'amber' ? '#f59e0b' : '#10b981';
+      const paidPct = total > 0 ? Math.min(100, (total - owed) / total * 100) : 0;
+      const t = totalsFromState();
+      card.className = 'status-card ' + state3;
+      card.innerHTML =
+        '<div class="label">' + (acct ? 'Kids account · family set-aside' : 'Family set-aside') + '</div>' +
+        '<div class="value">' + fmt(acct ? acct.balance : funded ? owed : total) +
+          ' <span style="font-size:13px; font-weight:normal; color:var(--text4);">' + (acct ? 'in Kids' : funded ? 'still to pay' : 'to set aside') + '</span></div>' +
+        '<div class="bar"><div style="position:absolute; left:0; top:0; bottom:0; width:' + (funded ? paidPct : 0) + '%; background:' + fill + '; border-radius:5px;"></div></div>' +
+        '<div class="sub">' + (!funded
+            ? 'Waiting for the Gentrack sale' + (t.gtVal > 0 ? ' · shares worth ' + fmtCompact(t.gtVal) : '')
+            : acct
+              ? (gap > 0.5 ? fmt(gap) + ' short · covers to ' + (coveredTo ? dm(coveredTo) : 'none yet')
+                           : 'Covers every payment' + (coveredTo ? ' to ' + dm(coveredTo) : '') + (gap < -0.5 ? ' · ' + fmt(-gap) + ' spare' : ''))
+              : fmt(total - owed) + ' of ' + fmt(total) + ' paid out by schedule') + '</div>';
+
+      const rows = (sa.items || []).map(it => {
         const left = Math.max(0, it.amount - setAsideDrawn(it, todayStr));
-        const editable = it.schedule && it.schedule.type === 'monthly';
-        return '<tr><td>' + escapeHtml(it.label) + '<div class="src">' + escapeHtml(it.when) +
-            (editable ? ' · <a href="#" class="sa-edit" data-id="' + escapeHtml(it.id) + '">change amount</a>' : '') + '</div></td>' +
-          '<td class="num">' + (funded ? fmt(left) + '<div class="src">of ' + fmt(it.amount) + '</div>' : fmt(it.amount)) + '</td></tr>';
-      }).join('') + '</tbody></table>';
-      // Next 90 days of scheduled payments.
+        return '<tr><td>' + escapeHtml(short(it.label)) + ' <span class="fam-meta">' + escapeHtml(it.when) + '</span></td>' +
+          '<td>' + (funded && left < it.amount ? fmt(left) + ' <span class="fam-meta">of ' + fmt(it.amount) + '</span>' : fmt(it.amount)) + '</td></tr>';
+      }).join('');
+      const cs = (sa.items || []).find(it => it.id === 'child-support');
+      const paid = (state.transactions || []).filter(x => x.source === 'Family set-aside' && x.amount < 0 && x.date >= (sa.fundedOn || ''));
+      const notes = [];
+      if (!funded) notes.push(['warn', 'Funded from the Gentrack sale (shares sellable from 11 Dec). Moving the money into Kids switches this on.']);
+      else notes.push([gap > 0.5 ? 'bad' : 'ok', acct ? 'Kids is kept out of net worth and drawdown capital' : 'Still-owed amount is kept out of drawdown capital']);
+      if (cs) notes.push(['ok', 'Child support $' + cs.schedule.each.toLocaleString('en-NZ') + '/mo until Isobel turns 18 on 8 Apr 2029 (agreement cl 10.2)']);
+      if (acct) notes.push(['ok', fmt(paid.reduce((s2, x) => s2 - x.amount, 0)) + ' paid from Kids since ' + dm(sa.fundedOn)]);
+      bucket.innerHTML =
+        '<header><div><h3>Commitments</h3><div class="vehicle">Separation agreement · school fees · Felix</div></div>' +
+          '<span class="status ' + (state3 === 'red' ? 'bad' : state3 === 'amber' ? 'warn' : 'ok') + '">' + (state3 === 'red' ? 'Short' : funded ? 'Funded' : 'Planned') + '</span></header>' +
+        '<div class="amt-row"><span class="amt">' + fmt(funded ? owed : total) + '</span><span class="target">' + (funded ? 'still owed of ' + fmt(total) : 'to fund') + '</span></div>' +
+        '<div class="bar"><div class="fill" style="width:' + paidPct + '%"></div></div>' +
+        '<div class="table-scroll"><table class="bucket-layer-table">' + rows + '</table></div>' +
+        '<div class="triggers">' + notes.map(([cls, txt]) => '<div><span class="dot ' + cls + '"></span>' + escapeHtml(txt) + '</div>').join('') + '</div>' +
+        '<div class="fam-actions">' +
+          (!funded ? '<button class="btn sm" id="setAsideFund">Gentrack paid — fund it</button>' : acct ? '' : '<button class="btn sm" id="setAsideUnfund">Undo funding</button>') +
+          (sa.items || []).filter(it => it.schedule && it.schedule.type === 'monthly')
+            .map(it => '<button class="btn sm sa-edit" data-id="' + escapeHtml(it.id) + '">Change ' + escapeHtml(it.id === 'child-support' ? 'child support' : short(it.label).toLowerCase()) + '</button>').join('') +
+        '</div>';
+
+      // Coming up: the next 90 days, grouped by month like Recent activity.
       const horizon = isoShift(todayStr, 90);
       const soon = upcoming.filter(p => p.date <= horizon);
-      html += '<div class="sa-heading">Next 90 days</div>' + (soon.length
-        ? soon.map(p => '<div class="sa-change"><div>' + escapeHtml(p.label.replace(/, \$[\d,]+\/mo$/, '')) + '<div class="src">' + dm(p.date) + '</div></div><div class="num">' + fmt(p.amount) + '</div></div>').join('')
-        : '<div class="sa-note">Nothing due — payments start ' + (upcoming[0] ? dm(upcoming[0].date) : '—') + '.</div>');
-      // Actual payments from the family account.
-      const paid = (state.transactions || []).filter(x => x.source === 'Family set-aside' && x.amount < 0 && x.date >= (sa.fundedOn || ''));
-      if (acct) {
-        const paidTotal = paid.reduce((s2, x) => s2 - x.amount, 0);
-        const due = payments.filter(p => p.date <= todayStr && p.date >= (sa.fundedOn || '')).reduce((s2, p) => s2 + p.amount, 0);
-        html += '<div class="sa-heading">Paid from the account</div><div class="sa-note">' + fmt(paidTotal) + ' paid since funding' +
-          (due > 0 ? ' · ' + fmt(due) + ' was scheduled' : '') + (paid.length ? ' · last ' + dm(paid.map(x => x.date).sort().pop()) : '') + '</div>';
+      if (!soon.length) upEl.innerHTML = '<div class="tx-empty">Nothing due' + (upcoming[0] ? ' — next ' + dm(upcoming[0].date) : '') + '.</div>';
+      else {
+        const months = [];
+        soon.forEach(p => { const key = p.date.slice(0, 7); let m = months.find(x => x.key === key); if (!m) months.push(m = { key, items: [] }); m.items.push(p); });
+        upEl.innerHTML = months.map(m => {
+          const d = parseISO(m.key + '-01');
+          return '<div class="ra-day"><div class="ra-day-head"><span>' + MON[d.getMonth()] + ' ' + d.getFullYear() + '</span><span>' + fmt(m.items.reduce((s2, p) => s2 + p.amount, 0)) + '</span></div>' +
+            m.items.map(p => '<div class="ra-row"><span class="ra-payee">' + escapeHtml(short(p.label)) + ' <span class="fam-meta">' + parseISO(p.date).getDate() + ' ' + MON[parseISO(p.date).getMonth()] + '</span></span><span class="ra-amt">' + fmt(p.amount) + '</span></div>').join('') +
+          '</div>';
+        }).join('');
       }
-      html += funded
-        ? (acct ? '' : '<button class="btn sm" id="setAsideUnfund">Undo funding</button>')
-        : '<button class="btn sm primary" id="setAsideFund">Gentrack paid — fund set-aside</button>';
-      wrap.innerHTML = html;
     }
     const changes = (state.scheduledBudgetChanges || []).slice().sort((a, b) => a.from.localeCompare(b.from));
-    list.innerHTML = changes.length === 0 ? '' :
-      '<div class="sa-heading">Scheduled budget changes</div>' + changes.map(c => {
+    chEl.innerHTML = !changes.length ? '<div class="tx-empty">No scheduled changes.</div>' :
+      '<div class="triggers" style="font-size:12.5px;">' + changes.map(c => {
         const waiting = !c.applied && c.requires === 'setAsideFunded' && !(sa && sa.status === 'funded');
-        const pill = c.applied ? '<span class="pill green">Applied ' + dm(c.applied) + '</span>'
-          : waiting ? '<span class="pill amber">' + (c.from <= todayStr ? 'Due — w' : 'W') + 'aits for set-aside</span>'
-          : '<span class="pill gray">From ' + dm(c.from) + '</span>';
-        return '<div class="sa-change"><div><strong>' + escapeHtml(c.category) + ' → ' + fmt(c.amount) + '/' + (c.period === 'fortnight' ? 'fn' : c.period) + '</strong>' +
-          '<div class="src">' + escapeHtml(c.note) + (c.applied ? '' : ' · from ' + dm(c.from)) + '</div></div>' + pill + '</div>';
-      }).join('');
+        const cls = c.applied ? 'ok' : waiting ? 'warn' : '';
+        const when = c.applied ? 'applied ' + dm(c.applied) : waiting ? 'from ' + dm(c.from) + ', once funded' : 'from ' + dm(c.from);
+        return '<div style="padding:5px 0;"><span class="dot ' + cls + '"></span>' +
+          '<strong>' + escapeHtml(c.category) + ' → ' + fmt(c.amount) + '/' + (c.period === 'fortnight' ? 'fn' : c.period) + '</strong> ' +
+          '<span class="fam-meta">' + when + ' · ' + escapeHtml(c.note) + '</span></div>';
+      }).join('') + '</div>';
   }
+
 
   function render() {
     _renderWaitsOn = null;
@@ -4344,7 +4358,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.29'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.30'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4423,7 +4437,6 @@
       sa.status = 'funded'; sa.fundedOn = todayISO(); sa.fundedAmount = total;
       applyScheduledBudgets(); saveState(); render();
     } else if (e.target.classList && e.target.classList.contains('sa-edit')) {
-      e.preventDefault();
       const it = (sa.items || []).find(x => x.id === e.target.dataset.id);
       if (!it || !it.schedule || it.schedule.type !== 'monthly') return;
       const v = prompt('New monthly amount for "' + it.label.replace(/, \$[\d,]+\/mo$/, '') + '" (applies to every payment in the schedule):', it.schedule.each);

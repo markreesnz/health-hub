@@ -1,3 +1,7 @@
+## 2.0.30
+
+- Redesign the Family tab in the app's own style: a headline card like the Spending card (Kids balance or amount to set aside, with coverage), a Commitments card like the Bucket cards (status label, amount owed, one row per commitment, dot notes and small action buttons), a Coming up panel grouped by month like Recent activity, and a Budget changes panel.
+
 ## 2.0.29
 
 - The family set-aside account is the Sharesies "Kids" account (Akahu: "Mark Rees' Kids"). It is matched as the family account, never as Savings; names with "Family" still work. Family tab wording updated.
