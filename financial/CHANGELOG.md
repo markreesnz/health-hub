@@ -1,3 +1,6 @@
+## 2.0.32
+- Fix: 2.0.31 left the server's version at 2.0.30, so it refused every save with "Reload Finance to use the current version". A test now checks every version string matches.
+
 ## 2.0.31
 - New Forecast tab: retirement projection in today's dollars from live balances — 1,000 simulated markets, chance of success, when the money lasts until, safe and average annual spending, money-over-time band, spending vs NZ Super, what-if scenarios and editable assumptions. Spending defaults to the retirement budget (final family payments, Nottingham rates and water dropped).
 

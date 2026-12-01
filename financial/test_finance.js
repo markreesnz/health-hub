@@ -268,3 +268,12 @@ test('Bucket 2 is removed: everything outside KiwiSaver counts in B3', () => {
   const mixed = totals({conservative_balance:300000, b2_balance:3700000, b2_cash:10000});
   assert.equal(mixed.b2, 0); assert.equal(mixed.b3, 4010000); assert.equal(mixed.bridgeVehicles, 310000);
 });
+test('every version string matches the add-on version', () => {
+  const d = __dirname, read = f => fs.readFileSync(d+'/'+f,'utf8');
+  const v = read('config.yaml').match(/^version: "([^"]+)"/m)[1];
+  assert.equal(read('akahu-proxy.py').match(/^VERSION = "([^"]+)"/m)[1], v, 'server VERSION');
+  for (const m of read('app.js').matchAll(/'X-Finance-Client':\s*'([^']+)'/g)) assert.equal(m[1], v, 'app.js client header');
+  assert.equal(read('sync.js').match(/'X-Finance-Client':\s*'([^']+)'/)[1], v, 'sync.js client header');
+  assert.match(read('financial-plan-dashboard.html'), new RegExp('Finance '+v.replace(/\./g,'\\.')+'<'), 'settings label');
+  assert.equal(JSON.parse(fs.readFileSync(d+'/../finance_connector/server/app_contract.json','utf8')).app_version, v, 'connector contract');
+});

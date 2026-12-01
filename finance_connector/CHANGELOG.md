@@ -1,3 +1,6 @@
+## 1.0.20
+- Verify Finance 2.0.32 (version fix; no data changes).
+
 ## 1.0.19
 - Verify Finance 2.0.31 (Forecast tab; no change to saved data shape).
 
