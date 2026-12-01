@@ -3417,10 +3417,10 @@ OUTCOMES = [("hrv", "HRV", 1, "ms", 0), ("resting_hr", "lowest heart rate", -1, 
 # (signal, "worse" | "better") → the action that follows. No entry, no insight.
 INSIGHT_ACTIONS = {
     ("alcohol", "worse"): "Keep drinks to Friday or Saturday, before 8pm — or skip them on nights before a hard day.",
-    ("late_meal", "worse"): "Close the kitchen 3 hours before bed — switch on the Kitchen 3h habit.",
+    ("late_meal", "worse"): "Close the kitchen 3 hours before bed — finish dinner early and skip the late snack.",
     ("heavy_meal", "worse"): "Make dinner the light meal: protein and veg, no second helping.",
     ("high_carb", "worse"): "Swap the evening starch for another cup of veg.",
-    ("processed", "worse"): "Swap the items tagged medium/high risk for whole-food versions — the food log shows which.",
+    ("processed", "worse"): "Swap ultra-processed items (packaged breads, bars, sauces) for whole-food versions — ask Claude which ones were flagged.",
     ("low_fibre", "worse"): "Get to 15 g fibre by lunch — legumes, wholegrains, nuts and veg — so dinner isn't carrying the day.",
     ("zone2_day", "better"): "Put Zone 2 on the days before nights that matter — it's helping your sleep.",
     ("strength_day", "better"): "Keep your strength sessions — your nights after them are better.",
@@ -5514,6 +5514,90 @@ def _mf_enrich(day: str, feed: dict, keys: list, parse=None):
             print(f"[macrofactor] ZOE push failed: {type(e).__name__}: {e}"[:200])
 
 
+# MacroFactor drinks → the drinks log (the alcohol → HRV/sleep correlations read it). Claude's entries carry
+# alcohol grams; hand-logged ones are recognised by name. 10 g ethanol = one NZ standard drink.
+MF_DRINK_RE = re.compile(
+    r"\b(wine|sauvignon|pinot|chardonnay|riesling|merlot|shiraz|syrah|malbec|ros[eé]|prosecco|champagne|"
+    r"sparkling|bubbles|beer|lager|pilsner|ale|ipa|stout|cider|gin|vodka|whisk(?:e)?y|bourbon|rum|tequila|"
+    r"mezcal|cocktail|spritz|negroni|margarita|martini|sake|port|sherry)\b", re.I)
+MF_DRINK_STD = [(r"champagne|prosecco|sparkling|bubbles", 1.2), (r"beer|lager|pilsner|ale|ipa|stout|cider", 1.3),
+                (r"gin|vodka|whisk|bourbon|rum|tequila|mezcal|sake", 1.0), (r"cocktail|spritz|negroni|margarita|martini", 1.5)]
+MF_NO_DRINK_RE = re.compile(r"\b(non[- ]?alc\w*|alcohol[- ]free|0(\.0)?\s?%|zero|vinegar|ginger beer|root beer|wine gums?)\b", re.I)
+
+
+def mf_drink_std(food: dict):
+    """Standard drinks in a MacroFactor food, or None if it isn't an alcoholic drink."""
+    g = food.get("alcohol_g")
+    if isinstance(g, (int, float)) and g > 0:
+        return round(g / 10, 1)
+    name = str(food.get("name") or "")
+    if MF_NO_DRINK_RE.search(name) or not MF_DRINK_RE.search(name):
+        return None
+    for pat, std in MF_DRINK_STD:
+        if re.search(pat, name, re.I):
+            return std
+    return 1.5                                     # a glass of wine
+
+
+def _mf_drink_id(day: str, key: str) -> str:
+    # 32 hex chars: hand-logged drinks get 8, so a mirrored drink is recognisable after a restart
+    return hashlib.md5(f"mf:{day}:{key}".encode()).hexdigest()
+
+
+def _mf_drinking_day(day: str, at) -> str:
+    """Drinks before the 05:00 rollover belong to the previous evening, like the drinks log."""
+    if at and str(at) < DAY_ROLLOVER:
+        return (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    return day
+
+
+def mf_sync_drinks(day: str, feed: dict) -> dict:
+    """Mirror the day's MacroFactor drinks into the drinks log (idempotent). A mirrored drink whose
+    MacroFactor entry has gone is removed; drinks logged by hand are never touched."""
+    added = removed = 0
+    want = {}
+    for k, f in feed.items():
+        std = mf_drink_std(f)
+        if std:
+            want[_mf_drink_id(day, k)] = (f, std)
+    for did, (f, std) in want.items():
+        name = str(f.get("name") or "drink")
+        kind = next((w for w in ("beer", "cider", "champagne", "gin", "vodka", "whisky", "cocktail") if w in name.lower()), "wine")
+        try:
+            r = add_drink({"id": did, "date": _mf_drinking_day(day, f.get("time")), "time": f.get("time") or "19:00",
+                           "kind": kind, "std": std})
+            added += 0 if r.get("already_applied") else 1
+        except ValueError as e:
+            print(f"[macrofactor] drink not logged ({name}): {e}")
+    with _BEHAV_LOCK:
+        drinks = list((_load_behav().get(day) or {}).get("drinks") or [])
+    for x in drinks:          # this evening's mirrored drinks (05:00 on) come only from this day's feed
+        did = str(x.get("id") or "")
+        if len(did) == 32 and str(x.get("time") or "") >= DAY_ROLLOVER and did not in want:
+            try:
+                remove_drink(day, did)
+                removed += 1
+            except ValueError:
+                pass
+    return {"drinks_added": added, "drinks_removed": removed}
+
+
+def mf_mark_dry(day: str, feed: list) -> bool:
+    """A finished day with food logged in MacroFactor and no drinks → a dry night (so the
+    alcohol correlations have nights to compare). Never overrides a logged drink or an answer."""
+    if not feed or any(mf_drink_std(f) for f in feed):
+        return False
+    with _BEHAV_LOCK:
+        rec = _load_behav().get(day) or {}
+    if rec.get("drinks") or rec.get("drink") in (0, 1):
+        return False
+    try:
+        mark_no_drinks(day)
+        return True
+    except ValueError:
+        return False
+
+
 def mf_apply(day: str, foods: list, parse=None, background: bool = None) -> dict:
     """Bring one day's MacroFactor foods into the log: add new ones, follow macro/time edits,
     drop ones deleted in MacroFactor. Items moved to another meal here keep that meal.
@@ -5575,7 +5659,12 @@ def mf_apply(day: str, foods: list, parse=None, background: bool = None) -> dict
             _save_food(store)
     if background and added:
         threading.Thread(target=_mf_enrich, args=(day, feed, list(new), parse), daemon=True).start()
-    return {"day": day, "added": added, "updated": updated, "removed": removed}
+    try:
+        drinks = mf_sync_drinks(day, feed)
+    except Exception as e:                           # drinks are an extra; never fail the food sync
+        print(f"[macrofactor] drinks sync failed: {type(e).__name__}: {e}"[:200])
+        drinks = {}
+    return {"day": day, "added": added, "updated": updated, "removed": removed, **drinks}
 
 
 def mf_push_zoe(day: str) -> dict:
@@ -5619,7 +5708,12 @@ def _mf_sync() -> dict:
     try:
         for d in (today - timedelta(days=1), today):
             day = d.isoformat()
-            out.append(mf_apply(day, mf_fetch(day).get("foods") or []))
+            foods = mf_fetch(day).get("foods") or []
+            out.append(mf_apply(day, foods))
+            if d < today and _nz_now().strftime("%H:%M") >= DAY_ROLLOVER:
+                late = [f for f in (mf_fetch(today.isoformat()).get("foods") or []) if str(f.get("time") or "") < DAY_ROLLOVER]
+                if mf_mark_dry(day, foods + late) if foods else False:
+                    out[-1]["dry"] = True
         try:
             mf_push_zoe(today.isoformat())
         except Exception as e:                       # feedback extra; never fail the food sync
@@ -6058,7 +6152,14 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         day = (q.get("date", [date.today().isoformat()])[0])
 
-        if u.path in ("/", "/index.html"):
+        if u.path in ("/classic", "/classic.html"):
+            # the previous full app (connections, habits, food log, review) — kept for settings
+            try:
+                with open(os.path.join(HERE, "classic.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+            except FileNotFoundError:
+                self._send(404, {"error": "classic.html not found"})
+        elif u.path in ("/", "/index.html"):
             # Prefer an override at /share/health/index.html (editable via Samba, no rebuild),
             # else the version baked into the image/source.
             override = "/share/health/index.html"
