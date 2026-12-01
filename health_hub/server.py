@@ -4588,6 +4588,78 @@ def history_series(days: int = 30) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+#  Heart & sleep cards (display aggregation only — nothing here changes stored data).
+#  A missing, zero or near-zero reading is a gap, never a value: Oura reports a night it didn't
+#  record as 0 h of sleep, and a 0 would drag every average down.
+# --------------------------------------------------------------------------- #
+HEART_METRICS = ("hrv", "resting_hr", "sleep")
+SLEEP_MIN_H = 1.0          # under an hour of sleep = the ring wasn't worn / no data
+ROLL_DAYS, ROLL_MIN = 7, 4  # 7-day average needs at least 4 valid nights in the window
+AVG_DAYS = 30
+BASE_DAYS, BASE_MIN = 90, 60  # 90-day median needs at least 60 valid nights
+
+
+def _heart_valid(key: str, v) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return False
+    return v >= SLEEP_MIN_H if key == "sleep" else v > 0
+
+
+def heart_series(days: int = 90, store: dict = None, today: date = None) -> dict:
+    """Per metric: a daily series over the last `days` with None for missing nights, the 7-day
+    rolling average (None when fewer than ROLL_MIN valid nights), and baselines over the nights
+    BEFORE today — 30-day mean (+ how many of those nights are missing) and 90-day median (None
+    below BASE_MIN valid nights). Sleep score is kept only on nights with valid sleep."""
+    store = _load_metrics_store() if store is None else store
+    today = today or _nz_now().date()
+    days = max(1, min(int(days), 3650))
+    first = today - timedelta(days=max(days, BASE_DAYS) + ROLL_DAYS)
+    vals = {k: {} for k in (*HEART_METRICS, "sleep_score")}
+    for d, rec in store.items():
+        if not isinstance(rec, dict) or not (first.isoformat() <= d <= today.isoformat()):
+            continue
+        for k in HEART_METRICS:
+            m = rec.get(k)
+            v = _metric_value(k, m) if isinstance(m, dict) else None
+            if _heart_valid(k, v):
+                vals[k][d] = v
+        sc = rec.get("sleep_score")
+        sv = sc.get("value") if isinstance(sc, dict) else None
+        if d in vals["sleep"] and _heart_valid("sleep_score", sv):
+            vals["sleep_score"][d] = sv
+
+    def day(n):
+        return (today - timedelta(days=n)).isoformat()
+
+    out = {"today": today.isoformat(), "days": days, "rules": {
+        "sleep_min_h": SLEEP_MIN_H, "roll_days": ROLL_DAYS, "roll_min": ROLL_MIN,
+        "avg_days": AVG_DAYS, "base_days": BASE_DAYS, "base_min": BASE_MIN}}
+    for k, v in vals.items():
+        series, roll = [], []
+        for n in range(days - 1, -1, -1):
+            d = day(n)
+            series.append({"t": d, "v": v.get(d)})
+            win = [v[w] for w in (day(n + i) for i in range(ROLL_DAYS)) if w in v]
+            roll.append({"t": d, "v": round(statistics.mean(win), 2) if len(win) >= ROLL_MIN else None})
+        # baselines use the nights before today, so last night is compared with them, not part of them
+        last30 = [v[d] for d in (day(n) for n in range(1, AVG_DAYS + 1)) if d in v]
+        last90 = [v[d] for d in (day(n) for n in range(1, BASE_DAYS + 1)) if d in v]
+        known_from = min(v) if v else None             # nights before the first reading aren't "missing"
+        span30 = [day(n) for n in range(1, AVG_DAYS + 1) if known_from and day(n) >= known_from]
+        latest_d = max(v) if v else None
+        out[k] = {
+            "series": series, "roll7": roll,
+            "latest": {"t": latest_d, "v": v[latest_d]} if latest_d else None,
+            "avg30": round(statistics.mean(last30), 2) if last30 else None,
+            "sd30": round(statistics.pstdev(last30), 2) if len(last30) >= 2 else None,
+            "n30": len(last30), "missing30": len(span30) - len(last30),
+            "median90": round(statistics.median(last90), 2) if len(last90) >= BASE_MIN else None,
+            "n90": len(last90),
+        }
+    return out
+
+
+# --------------------------------------------------------------------------- #
 #  State — entry history + rolling AI summary.
 # --------------------------------------------------------------------------- #
 def load_state() -> dict:
@@ -6213,6 +6285,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, metrics_for(day))
             except Exception as e:
                 self._send(500, {"error": str(e)})
+        elif u.path == "/heart":
+            try:
+                self._send(200, heart_series(int(q.get("days", ["90"])[0])))
+            except (ValueError, TypeError) as e:
+                self._send(400, {"error": str(e)})
         elif u.path == "/history":
             try:
                 days = int(q.get("days", ["30"])[0])

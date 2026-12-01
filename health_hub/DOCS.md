@@ -488,3 +488,15 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Heart & sleep cards: gaps, hours, 90-day baseline (1.28.1)
+- **Missing nights are gaps.** A night with no reading, 0, or under 1 h of sleep (the ring wasn't worn) shows as a
+  gap — no dot at 0 — and is left out of the 7-day line, the 30-day average and the sleep score. A 7-day point needs
+  4 valid nights in its window, otherwise the line breaks. The same applies to HRV and resting heart rate (missing or
+  0 = gap). Subtitles add "(n nights missing)" when any of the last 30 were left out.
+- **Sleep in hours and minutes:** axis on whole hours (5h, 6h, 7h…), with the 7h goal line; headline, tooltips and
+  averages read "6h 28".
+- **90-day baseline:** HRV and resting HR show "▲ 9 ms vs 30-day 25 · 90-day 22" — the 90-day figure is a median of
+  valid nights, shown only with 60 or more, and drawn as a faint dashed line. Baselines use the nights before today,
+  so last night is compared with them rather than included in them.
+- New read-only endpoint `GET /heart?days=N` (display aggregation only — nothing changes stored or synced data).
+
