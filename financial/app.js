@@ -1908,7 +1908,10 @@
       // being paid at all.
       const o = (state.categoryAnnualForecast || {})[cat];
       const fortnightly = o != null && typeof o === 'object' && o.period === 'fortnight';
-      if (fortnightly && (state.categoryAccount || {})[cat] === 'Living Well' &&
+      // Scheduled bills (family payments, water, rates, power, internet) land in full on their
+      // due date, usually in week 1, so grading them against half a fortnight reads red for paying on time.
+      const bill = /^(Family payments|Water|Rates|Power|Internet|Insurance|Body corporate|Banking fees)/.test(cat);
+      if (fortnightly && !bill && (state.categoryAccount || {})[cat] === 'Living Well' &&
           !ONEOFF_CATS.has(cat) && !EXCLUDED_CATS.has(cat)) {
         const budget = categoryFnBudget(cat, startISO);
         if (budget != null && budget > 0) {
@@ -4513,7 +4516,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.34'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.35'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

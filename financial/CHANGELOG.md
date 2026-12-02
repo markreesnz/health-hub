@@ -1,3 +1,6 @@
+## 2.0.35
+- Recent activity no longer marks scheduled bills red (Family payments, water, rates, power, internet): they land in full in week 1 and were being graded against half the fortnight.
+
 ## 2.0.34
 - Forecast reset once: spending follows the budget again (old $110k override removed) and the plan runs to age 95.
 

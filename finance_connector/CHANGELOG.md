@@ -1,3 +1,6 @@
+## 1.0.23
+- Verify Finance 2.0.35 (Recent activity colouring; no data changes).
+
 ## 1.0.22
 - Verify Finance 2.0.34 (Forecast reset; no data shape changes).
 
