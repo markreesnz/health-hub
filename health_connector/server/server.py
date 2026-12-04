@@ -5,6 +5,7 @@ Runs in the Health Connector add-on on the Home Assistant Green. All data and ru
 live in the Health Hub add-on, reached over the Supervisor's private network; see hub.py
 and previews.py.
 """
+import contextlib
 import hmac
 import json
 import os
@@ -17,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+import cloud
 import hub
 import previews
 from hub import HealthError
@@ -149,19 +151,36 @@ def http_app():
 
     Only the companion health_mcp integration (Home Assistant sign-in, admin
     only) can reach it: every request must carry the shared secret the add-on
-    generated at first start. Routes: /mcp (MCP), /healthz. Each request is
+    generated at first start. Routes: /mcp (Health MCP, reads and previewed
+    writes), /read_mcp (Health (cloud), read-only), /healthz. Each request is
     logged with the Home Assistant user it came from.
     """
     secret = Path(os.environ.get('HEALTH_PROXY_SECRET_FILE', '/data/proxy_secret')).read_text().strip()
     if len(secret) < 32:
         raise SystemExit('Proxy secret missing or too short.')
     inner = mcp.streamable_http_app()
+    read_inner = cloud.mcp.streamable_http_app()     # serves /mcp inside its own app
+
+    async def lifespan(receive, send):
+        """Both MCP servers keep a session manager running for the app's lifetime."""
+        async with contextlib.AsyncExitStack() as stack:
+            await stack.enter_async_context(mcp.session_manager.run())
+            await stack.enter_async_context(cloud.mcp.session_manager.run())
+            while True:
+                message = await receive()
+                if message['type'] == 'lifespan.startup':
+                    await send({'type': 'lifespan.startup.complete'})
+                elif message['type'] == 'lifespan.shutdown':
+                    await send({'type': 'lifespan.shutdown.complete'})
+                    return
 
     async def respond(send, status, body):
         await send({'type': 'http.response.start', 'status': status, 'headers': [(b'content-type', b'application/json')]})
         await send({'type': 'http.response.body', 'body': body})
 
     async def app(scope, receive, send):
+        if scope['type'] == 'lifespan':
+            return await lifespan(receive, send)
         if scope['type'] != 'http':
             return await inner(scope, receive, send)
         path = scope.get('path', '')
@@ -198,8 +217,13 @@ def http_app():
                 status_box['status'] = message['status']
             await send(message)
 
-        await inner(scope, replay, capture)
-        _log(event='mcp', user=user, method=scope['method'], rpc=_rpc_summary(body),
+        target, endpoint = inner, 'health'
+        if path == '/read_mcp' or path.startswith('/read_mcp/'):   # Health (cloud): read-only tools only
+            rest = path[len('/read_mcp'):]
+            scope = {**scope, 'path': '/mcp' + rest, 'raw_path': ('/mcp' + rest).encode()}
+            target, endpoint = read_inner, 'health_cloud'
+        await target(scope, replay, capture)
+        _log(event='mcp', endpoint=endpoint, user=user, method=scope['method'], rpc=_rpc_summary(body),
              status=status_box.get('status'), ms=round((time.monotonic() - started) * 1000))
     return app
 
@@ -208,9 +232,10 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'http':
         import uvicorn
         from mcp.server.transport_security import TransportSecuritySettings
-        mcp.settings.stateless_http = True
-        mcp.settings.json_response = True
-        mcp.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+        for server in (mcp, cloud.mcp):
+            server.settings.stateless_http = True
+            server.settings.json_response = True
+            server.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
         uvicorn.run(http_app(), host='0.0.0.0', port=int(os.environ.get('HEALTH_MCP_PORT', '8099')),
                     log_level='warning', proxy_headers=False, server_header=False)
     else:

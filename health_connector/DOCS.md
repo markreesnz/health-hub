@@ -19,14 +19,29 @@ Health Hub and log a drink or a meal from any device with the Mac asleep.
 | `health_preview_log_drink` → `health_apply` | Log a drink (preview shows the day it lands on and any rules it breaks) |
 | `health_preview_log_meal` → `health_apply` | Log a meal (preview shows the parsed items, macros, plants, fibre and processed-food risk) |
 
+### Health (cloud): read-only
+
+A second endpoint, `/api/health_cloud_mcp`, serves a separate MCP server with
+read-only tools only (no writes, deletes or sync triggers):
+
+| Tool | What it does |
+|---|---|
+| `health_daily(start_date, end_date)` | One row per calendar day (Pacific/Auckland), ascending: `date, hrv_ms, hrv_metric` (`rmssd`), `resting_hr_bpm, resting_hr_definition` (`lowest_sleeping_hr`), `sleep_score, readiness, total_sleep_min, source` (`oura`), `updated_at`. Oura values only; a missing value is null, never 0 or filled in. Defaults to the last 30 days; at most 366 days a call. |
+
+`hrv_ms` is Oura's average overnight HRV (RMSSD) for the main sleep; Apple Health
+HRV (SDNN) is never mixed in. `resting_hr_bpm` is Oura's lowest heart rate during
+the main sleep. `updated_at` is when the hub last stored that day's Oura values
+(null for days synced before Health Hub 1.29.0, until they are re-synced).
+
 ## How it is protected
 
 - The add-on publishes **no ports**. It talks to the Health Hub over the
   Supervisor's private network; it holds no Home Assistant token and no API keys
   (food parsing runs in the Health Hub with its own key).
 - Claude reaches it only through the bundled `health_mcp` integration at
-  `https://<your-id>.ui.nabu.casa/api/health_mcp`, which requires a Home Assistant
-  sign-in (OAuth) and an **admin** user.
+  `https://<your-id>.ui.nabu.casa/api/health_mcp` (and `/api/health_cloud_mcp` for
+  the read-only server), which require a Home Assistant sign-in (OAuth) and an
+  **admin** user.
 - The integration forwards requests with a random shared secret generated on first
   start (`/data/proxy_secret`); the add-on refuses anything without it.
 - Each user gets 60 requests a minute. Every request is logged in this add-on's log
@@ -34,7 +49,7 @@ Health Hub and log a drink or a meal from any device with the Mac asleep.
 
 ## Setup
 
-1. Update **Health Hub** to 1.16.0 or later.
+1. Update **Health Hub** to 1.29.0 or later.
 2. Install and start **Health Connector**. The log should say `Health Hub reachable`
    and `integration files installed`.
 3. Restart Home Assistant (Settings → System → Restart).
@@ -44,6 +59,10 @@ Health Hub and log a drink or a meal from any device with the Mac asleep.
    - URL: `https://<your-id>.ui.nabu.casa/api/health_mcp`
    - Advanced → OAuth Client ID: `https://claude.ai` (secret blank)
    - Connect, and sign in to Home Assistant with an admin account.
+6. For the read-only connector, add another custom connector the same way:
+   - Name: `Health (cloud)`
+   - URL: `https://<your-id>.ui.nabu.casa/api/health_cloud_mcp`
+   - Advanced → OAuth Client ID: `https://claude.ai` (secret blank)
 
 ## Options
 
