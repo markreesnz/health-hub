@@ -1627,8 +1627,11 @@ def oura_sync(days: int = 7) -> dict:
     spo2, stress, resilience = extras["daily_spo2"], extras["daily_stress"], extras["daily_resilience"]
     store = _load_metrics_store()
 
+    synced_at = _nz_now().isoformat(timespec="seconds")
+
     def put(day, key, entry):
-        store.setdefault(day, {})[key] = {**entry, "source": "Oura API", "from_oura": True}
+        store.setdefault(day, {})[key] = {**entry, "source": "Oura API", "from_oura": True,
+                                          "synced_at": synced_at}
 
     # detailed sleep: keep the main (longest) session per day
     by_day = {}
@@ -1668,6 +1671,8 @@ def oura_sync(days: int = 7) -> dict:
         if s.get("lowest_heart_rate") is not None:
             put(d, "resting_hr", {"value": s["lowest_heart_rate"], "unit": "count/min",
                                   "averaged": True})
+        if s.get("average_heart_rate") is not None:     # Oura's average heart rate across the main sleep
+            put(d, "sleep_hr_avg", {"value": round(s["average_heart_rate"], 1), "unit": "count/min"})
         if s.get("average_breath") is not None:
             put(d, "respiratory_rate", {"value": s["average_breath"], "unit": "count/min"})
         for k, v in night_detail(s).items():
@@ -4421,6 +4426,52 @@ def cut_brief() -> str:
             f"Latest waist: {c['waist']['latest']}. Scorecard — {sc}. Eaten today so far: {c['today']}.")
 
 
+# --------------------------------------------------------------------------- #
+#  Oura daily rows for the read-only "Health (cloud)" connector. Oura values only:
+#  Apple Health can fill hrv/resting_hr on nights Oura missed, but Apple's HRV is SDNN,
+#  not RMSSD, so those never appear here. Missing values are null, never 0 or filled.
+# --------------------------------------------------------------------------- #
+OURA_DAILY_MAX_DAYS = 366
+OURA_DAILY_DEFAULT_DAYS = 30
+
+
+def oura_daily(start: str = None, end: str = None, metrics: dict = None, today: date = None) -> dict:
+    """One row per calendar day (Pacific/Auckland, Oura's own day), ascending."""
+    today = today or _nz_now().date()
+    e = date.fromisoformat(end) if end else today
+    s = date.fromisoformat(start) if start else e - timedelta(days=OURA_DAILY_DEFAULT_DAYS - 1)
+    if s > e:
+        raise ValueError("start_date must be on or before end_date")
+    if (e - s).days + 1 > OURA_DAILY_MAX_DAYS:
+        raise ValueError(f"at most {OURA_DAILY_MAX_DAYS} days per request")
+    metrics = _load_metrics_store() if metrics is None else metrics
+
+    def oura(day: dict, key: str):
+        m = day.get(key)
+        return m if isinstance(m, dict) and m.get("source") == "Oura API" else None
+
+    def val(m, field="value"):
+        v = (m or {}).get(field)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    rows = []
+    for i in range((e - s).days + 1):
+        d = (s + timedelta(days=i)).isoformat()
+        day = metrics.get(d) or {}
+        hrv, rhr, ss, rd, sl = (oura(day, k) for k in ("hrv", "resting_hr", "sleep_score", "readiness_score", "sleep"))
+        hours = val(sl, "asleep_hours")
+        stamps = [m.get("synced_at") for m in (hrv, rhr, ss, rd, sl) if m and m.get("synced_at")]
+        rows.append({"date": d, "hrv_ms": val(hrv), "hrv_metric": "rmssd",
+                     "resting_hr_bpm": val(rhr), "resting_hr_definition": "lowest_sleeping_hr",
+                     "sleep_score": val(ss), "readiness": val(rd),
+                     "total_sleep_min": round(hours * 60) if hours is not None else None,
+                     "source": "oura", "updated_at": max(stamps) if stamps else None})
+    return {"start_date": s.isoformat(), "end_date": e.isoformat(), "timezone": "Pacific/Auckland",
+            "days": len(rows), "days_with_data": sum(any(r[k] is not None for k in
+                ("hrv_ms", "resting_hr_bpm", "sleep_score", "readiness", "total_sleep_min")) for r in rows),
+            "rows": rows}
+
+
 def health_targets() -> dict:
     """Every target and rule the app scores against, in one place (for the connector)."""
     s = alcohol_settings()
@@ -6299,6 +6350,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, history_series(days))
             except Exception as e:
                 self._send(500, {"error": str(e)})
+        elif u.path == "/oura/daily":
+            try:
+                self._send(200, oura_daily(q.get("start", [None])[0], q.get("end", [None])[0]))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
         elif u.path == "/oura/status":
             self._send(200, oura_status())
         elif u.path == "/withings/status":

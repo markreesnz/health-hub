@@ -1,4 +1,5 @@
-"""Health connector: exposes the Health Connector add-on at /api/health_mcp.
+"""Health connector: exposes the Health Connector add-on at /api/health_mcp,
+and its read-only "Health (cloud)" server at /api/health_cloud_mcp.
 
 The endpoint sits behind Home Assistant's own authentication (the OAuth flow
 Claude uses through Nabu Casa). Only admin users may call it, each user is
@@ -25,6 +26,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     API_PATH,
+    CLOUD_API_PATH,
     DOMAIN,
     MAX_BODY_BYTES,
     RATE_LIMIT_REQUESTS,
@@ -50,9 +52,9 @@ def _read_link() -> tuple[str, str]:
     return upstream, secret
 
 
-def _rate_limited(user_id: str) -> bool:
+def _rate_limited(key: str) -> bool:
     now = time.monotonic()
-    hits = _hits[user_id]
+    hits = _hits[key]
     while hits and now - hits[0] > RATE_LIMIT_WINDOW_SECONDS:
         hits.popleft()
     if len(hits) >= RATE_LIMIT_REQUESTS:
@@ -65,6 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the proxy endpoint."""
     if not hass.data.get(_VIEW_KEY):
         hass.http.register_view(HealthMCPView())
+        hass.http.register_view(HealthCloudMCPView())
         hass.data[_VIEW_KEY] = True
     hass.data[DOMAIN] = entry.entry_id
     return True
@@ -82,6 +85,7 @@ class HealthMCPView(HomeAssistantView):
     url = API_PATH
     name = "api:health_mcp"
     requires_auth = True
+    upstream_path = "/mcp"
 
     async def _proxy(self, request: web.Request) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
@@ -90,7 +94,7 @@ class HealthMCPView(HomeAssistantView):
         user = request["hass_user"]
         if user is None or not user.is_admin or user.system_generated:
             raise Unauthorized()
-        if _rate_limited(user.id):
+        if _rate_limited(f"{self.name}:{user.id}"):
             _LOGGER.warning("Health connector: rate limit hit for %s", user.name)
             return web.Response(status=HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": "30"}, text="Too many requests")
 
@@ -121,7 +125,7 @@ class HealthMCPView(HomeAssistantView):
         try:
             async with session.request(
                 request.method,
-                upstream + "/mcp",
+                upstream + self.upstream_path,
                 data=body if request.method == "POST" else None,
                 headers=headers,
                 timeout=ClientTimeout(total=TIMEOUT_SECONDS),
@@ -149,3 +153,11 @@ class HealthMCPView(HomeAssistantView):
 
     async def delete(self, request: web.Request) -> web.StreamResponse:
         return await self._proxy(request)
+
+
+class HealthCloudMCPView(HealthMCPView):
+    """Health (cloud): the add-on's read-only MCP server (daily Oura numbers, no write tools)."""
+
+    url = CLOUD_API_PATH
+    name = "api:health_cloud_mcp"
+    upstream_path = "/read_mcp"

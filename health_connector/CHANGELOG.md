@@ -1,3 +1,8 @@
+## 1.6.0
+
+- New read-only **Health (cloud)** connector at `/api/health_cloud_mcp` beside the existing one, with one tool, `health_daily(start_date, end_date)`: one row per calendar day (Pacific/Auckland), ascending, with Oura HRV (RMSSD), lowest sleeping heart rate, sleep score, readiness, total sleep minutes and when the hub stored them. Oura values only; missing values are null. Defaults to the last 30 days, at most 366 days a call. No write, delete or sync tools. Needs Health Hub 1.29.0.
+- Integration 1.1.0 registers the new endpoint (same Home Assistant sign-in, admin-only, per-user rate limit and shared secret as `/api/health_mcp`). Restart Home Assistant after updating.
+
 ## 1.5.0
 
 - Food tools report ZOE rules (plants this week, ferments, fibre, processed-food risk) instead of Wahls cups. Meal previews list medium/high-risk processed items under `processed` (was `off_plan`). Needs Health Hub 1.21.0.
