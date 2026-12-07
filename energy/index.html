@@ -264,8 +264,13 @@ function setHaCreds(url, tok) {
   localStorage.setItem(HA_TOKEN_KEY, tok || '');
 }
 let proxyAvailable = null;
+let proxyProbedAt = 0;
 async function probeProxy() {
-  if (proxyAvailable !== null) return proxyAvailable;
+  // A success is remembered for the session; a failure only for a minute, so one slow first
+  // roundtrip (common via Nabu Casa) no longer leaves Octopus/bill/tariff dead until a reload.
+  if (proxyAvailable === true || proxyAvailable === 'partial') return proxyAvailable;
+  if (proxyAvailable === false && Date.now() - proxyProbedAt < 60 * 1000) return false;
+  proxyProbedAt = Date.now();
   try {
     // Generous timeout: via Nabu Casa ingress the first roundtrip can exceed 1.5s, and a false
     // negative here silently disables every live data source.
@@ -1547,6 +1552,7 @@ async function loadEnergyInsights(){
   }
 }
 
+let octoRetryTimer = null;
 let lastOctoFetch = 0;  // ms timestamp of last successful Octopus fetch (for auto-refresh throttling)
 async function fetchOctopus(days = 30) {
   const meta = document.getElementById('header-meta');
@@ -1559,12 +1565,16 @@ async function fetchOctopus(days = 30) {
     const r = await fetch(`${PROXY}/octopus?days=${days}`, { signal: AbortSignal.timeout(90000) });
     if (!r.ok) throw new Error((await r.json()).error || r.status);
     const text = await r.text();
+    if (parseCSV(text).length === 0) throw new Error('Octopus returned no meter readings');
     loadText(text);
     lastOctoFetch = Date.now();
     meta.innerHTML += ' · <span style="color:#4ade80">live from Octopus API</span>';
   } catch (e) {
-    meta.innerHTML = prev || 'No data loaded';
+    meta.innerHTML = (prev || 'No data loaded') +
+      ' · <span style="color:#f87171" title="' + aiEsc(e && e.message || e) + '">Octopus update failed — showing last saved data</span>';
     console.warn('Octopus auto-fetch failed:', e);
+    // Retry soon rather than waiting an hour (one pending retry at a time).
+    if (!octoRetryTimer) octoRetryTimer = setTimeout(() => { octoRetryTimer = null; fetchOctopus(); }, 5 * 60 * 1000);
   }
 }
 async function fetchBill() {
