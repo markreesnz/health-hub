@@ -488,6 +488,11 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Daily Oura rows for Health (cloud) (1.29.0)
+
+- New read-only `GET /oura/daily?start=YYYY-MM-DD&end=YYYY-MM-DD` (both optional; default the last 30 days, at most 366): one row per NZ day with Oura HRV (RMSSD), lowest sleeping heart rate, sleep score, readiness and total sleep minutes. Only values from the Oura API are used; anything missing is null. The Health Connector's read-only **Health (cloud)** MCP serves it as `health_daily`.
+- Oura syncs now stamp each stored value with `synced_at` (returned as `updated_at`) and also store Oura's average sleeping heart rate (`sleep_hr_avg`) alongside the lowest.
+
 ## Heart & sleep cards: gaps, hours, 90-day baseline (1.28.1)
 - **Missing nights are gaps.** A night with no reading, 0, or under 1 h of sleep (the ring wasn't worn) shows as a
   gap — no dot at 0 — and is left out of the 7-day line, the 30-day average and the sleep score. A 7-day point needs

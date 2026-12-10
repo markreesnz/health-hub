@@ -230,6 +230,26 @@ def octo_token():
     return _octo_token["token"]
 
 
+_AUTH_ERR_HINTS = ("unauthor", "authenticat", "jwt", "token", "expired", "permission")
+
+
+def octo_call(query, variables, timeout=30):
+    """Authenticated Kraken call. Kraken invalidates older tokens whenever a new one is issued
+    (e.g. another client logs in), so a cached token can go bad well before our 50-min expiry:
+    on any auth-looking error, drop the token, re-authenticate once and retry."""
+    try:
+        return octo_gql(query, variables, token=octo_token(), timeout=timeout)
+    except (RuntimeError, urllib.error.HTTPError) as e:
+        msg = str(e).lower()
+        if isinstance(e, urllib.error.HTTPError):
+            if e.code not in (401, 403):
+                raise
+        elif not any(h in msg for h in _AUTH_ERR_HINTS):
+            raise
+        _octo_token["token"] = None
+        return octo_gql(query, variables, token=octo_token(), timeout=timeout)
+
+
 _octo_cache = {}  # days -> (fetched_at, csv_bytes)
 OCTO_CACHE_TTL = 6 * 3600
 
@@ -246,14 +266,7 @@ def _request_usage_csv(days):
                   }"""
     variables = {"input": {"accountNumber": cfg["account"], "icpNumber": cfg["icp"],
                            "startDate": start.isoformat(), "endDate": end.isoformat()}}
-    try:
-        data = octo_gql(mutation, variables, token=octo_token())
-    except RuntimeError as e:
-        if "unauthorized" not in str(e).lower():
-            raise
-        # Kraken invalidates older tokens when new ones are issued — re-auth once.
-        _octo_token["token"] = None
-        data = octo_gql(mutation, variables, token=octo_token())
+    data = octo_call(mutation, variables)
     url = data["requestUsageData"]["downloadUrl"]
     with urllib.request.urlopen(url, timeout=60) as r:
         return r.read()
@@ -278,11 +291,11 @@ _MEAS_Q = """query($a:String!,$s:DateTime!,$e:DateTime!,$rid:String!,$after:Stri
       edges{ node{ value ... on IntervalMeasurementType{ startAt endAt } } } } } } }"""
 
 
-def _octo_registers(token, account):
+def _octo_registers(account):
     """Discover this account's consumption registers → [(registerId, channel, content_code, serial, icp)]."""
     q = """query($a:String!){account(accountNumber:$a){properties{meterPoints{
               marketIdentifier registers{ id identifier isFeedIn } }}}}"""
-    data = octo_gql(q, {"a": account}, token=token)
+    data = octo_call(q, {"a": account})
     out = []
     for prop in data["account"]["properties"]:
         for mp in (prop.get("meterPoints") or []):
@@ -300,17 +313,16 @@ def _octo_registers(token, account):
 def _measurements_recent(days):
     """Recent half-hourly data via the fresher measurements API (small window only — it 504s on
     wide ranges). Returns {(read_start, content_code): eiep13_csv_line}."""
-    token = octo_token()
     cfg = json.loads(OCTO_CFG_PATH.read_text())
     end = datetime.datetime.now(NZ_TZ)
     start = end - datetime.timedelta(days=days)
     out = {}
-    for rid, chan, content, serial, icp in _octo_registers(token, cfg["account"]):
+    for rid, chan, content, serial, icp in _octo_registers(cfg["account"]):
         after = None
         while True:
-            data = octo_gql(_MEAS_Q, {"a": cfg["account"], "s": start.isoformat(),
-                                      "e": end.isoformat(), "rid": rid, "after": after},
-                            token=token, timeout=60)
+            data = octo_call(_MEAS_Q, {"a": cfg["account"], "s": start.isoformat(),
+                                       "e": end.isoformat(), "rid": rid, "after": after},
+                             timeout=60)
             conns = [p["measurements"] for p in data["account"]["properties"] if p.get("measurements")]
             if not conns:
                 break
@@ -362,8 +374,18 @@ def _octo_refresh(days):
     try:
         base = _request_usage_csv(days)  # fast bulk export (lags ~1-2 days)
     except Exception as e:
-        sys.stderr.write(f"[octopus] usage export failed ({e})\n")
-        base = b""
+        # Keep the history we already have: re-use the last good copy as the base, so a transient
+        # export failure doesn't replace 30 days with just the few-day measurements overlay.
+        prev = _octo_cache.get(days)
+        if prev:
+            base = prev[1]
+        else:
+            try:
+                base = _octo_cache_file(days).read_bytes()
+            except Exception:
+                base = b""
+        sys.stderr.write(f"[octopus] usage export failed ({e}); "
+                         f"{'re-using cached history' if base else 'no cached history'}\n")
     try:
         overlay = _measurements_recent(OCTO_RECENT_DAYS)  # fresher last few days
     except Exception as e:
@@ -440,8 +462,7 @@ def fetch_tariff():
         }
       }
     }"""
-    data = octo_gql(q, {"acc": cfg["account"], "pid": cfg.get("property_id", "27574")},
-                    token=octo_token())
+    data = octo_call(q, {"acc": cfg["account"], "pid": cfg.get("property_id", "27574")})
     mp = next(m for m in data["account"]["property"]["meterPoints"]
               if m["marketIdentifier"] == cfg["icp"])
     bucket_map = {"OFFPEAK": "night", "SHOULDER": "offpeak", "PEAK": "peak"}
@@ -473,7 +494,7 @@ def fetch_billing():
         payments(first: 1) { edges { node { paymentDate amount status } } }
       }
     }"""
-    acct = octo_gql(q, {"a": cfg["account"]}, token=octo_token())["account"]
+    acct = octo_call(q, {"a": cfg["account"]})["account"]
     opts = acct.get("billingOptions") or {}
     edges = ((acct.get("bills") or {}).get("edges")) or []
     # The app's "account balance" lives on the general ledger in cents, negative = owing
