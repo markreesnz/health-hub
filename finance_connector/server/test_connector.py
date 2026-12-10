@@ -44,6 +44,14 @@ class DataTests(unittest.TestCase):
         self.assertEqual(data, original)
         self.assertEqual(spending(data, '2026-09-01', '2026-09-06', scope='all')['totals']['debit_spending'], 1110.3)
 
+    def test_bucket1_placeholder_counts_only_what_has_not_landed(self):
+        state = {'b1_float': 50115.35, 'sharesies': {'bucket1': 50115.35}, 'b1_pending': {'amount': 87388, 'baseline': 50115.35}}
+        self.assertEqual(totals(state)['cash_bucket_sharesies_in_transit'], 87388)
+        self.assertEqual(totals(state)['cash_bucket'], 137503.35)
+        landed = {**state, 'b1_float': 137503.35, 'sharesies': {'bucket1': 137503.35}}
+        self.assertEqual(totals(landed)['cash_bucket_sharesies_in_transit'], 0)
+        self.assertEqual(totals(landed)['cash_bucket'], 137503.35)
+
     def test_filter_date_direction_and_query(self):
         self.assertEqual([t['id'] for t in transactions(fixture(), '2026-09-02', '2026-09-03', query='CAFE', direction='debit')], ['b'])
         self.assertEqual([t['id'] for t in transactions(fixture(), scope='one_off')], ['e'])

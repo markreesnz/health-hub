@@ -10,7 +10,7 @@ TZ = ZoneInfo('Pacific/Auckland')
 EXCLUDED = {c['name'] for c in CONTRACT['categories'] if c['excluded']}
 ONE_OFF = {c['name'] for c in CONTRACT['categories'] if c['oneOff']}
 TX_FIELDS = ('id', 'date', 'amount', 'payee', 'description', 'category', 'source', 'excluded', 'importedAt')
-PLAN_FIELDS = ('b1_float', 'b1_td6', 'b1_td12', 'b2_balance', 'b2_cash', 'b2_pending', 'b2_peak', 'b3_balance', 'b3_peak', 'ks_balance', 'conservative_balance', 'switch_pending', 'gentrack_shares', 'gentrack_price', 'property_kensington', 'property_nottingham', 'settlement_date', 'westpac_td_jun18', 'westpac_td_jun20', 'stress_b2', 'stress_b3', 'birth_year', 'projection', 'nwIncludePrimary', 'nwIncludeFuture', 'manualUpdatedAt')
+PLAN_FIELDS = ('b1_float', 'b1_td6', 'b1_td12', 'b2_balance', 'b2_cash', 'b1_pending', 'b2_pending', 'b2_peak', 'b3_balance', 'b3_peak', 'ks_balance', 'conservative_balance', 'switch_pending', 'gentrack_shares', 'gentrack_price', 'property_kensington', 'property_nottingham', 'settlement_date', 'westpac_td_jun18', 'westpac_td_jun20', 'stress_b2', 'stress_b3', 'birth_year', 'projection', 'nwIncludePrimary', 'nwIncludeFuture', 'manualUpdatedAt')
 BUDGET_FIELDS = ('baselineDate', 'categoryAnnualForecast', 'categorySpread', 'categoryAccount', 'accountFortnightly', 'payAnchorDate', 'fortnightStart', 'fnFocusCats', 'allocationIgnore')
 
 
@@ -133,7 +133,12 @@ def totals(state):
         and not row.get('included_in_b1_float')
     )
     reserve_in_transit_addition = min(reserve_in_transit_addition, pending_value)
-    b1 = n('b1_float') + n('b1_td6') + n('b1_td12') + reserve_cash_fund + reserve_in_transit_addition
+    # Money on its way into Sharesies Bucket 1 (Finance 2.0.36): whatever Bucket 1 has gained above
+    # the baseline has arrived and is already in b1_float, so only the remainder is added.
+    b1_pending = state.get('b1_pending') or {}
+    bucket1 = float((state.get('sharesies') or {}).get('bucket1') or 0)
+    b1_in_transit = max(0.0, float(b1_pending.get('amount') or 0) - max(0.0, bucket1 - float(b1_pending.get('baseline') or 0))) if b1_pending else 0.0
+    b1 = n('b1_float') + n('b1_td6') + n('b1_td12') + reserve_cash_fund + reserve_in_transit_addition + b1_in_transit
     # Finance 2.0.13 removed Bucket 2: Conservative, Cash Fund and pending money now count in B3
     # alongside Balanced. The connector's Bucket 1 reserve adjustments still apply first.
     other_vehicles = max(0, n('conservative_balance') - not_left) + max(0, n('b2_cash') - reserve_cash_fund) + max(0, pending_value - reserve_in_transit_addition)
@@ -146,7 +151,7 @@ def totals(state):
     # The family set-aside account (Sharesies) is reported but kept out of the plan total (Mark, 2 Dec 2026).
     family = float((state.get('familyAccount') or {}).get('balance') or 0)
     total = b1 + b2 + b3 + ks + westpac + gt + n('property_nottingham')
-    return {k: money(v) for k, v in {'cash_bucket': b1, 'cash_bucket_simplicity_cash_fund': reserve_cash_fund, 'cash_bucket_in_transit': reserve_in_transit, 'bridge_bucket': b2, 'long_term_bucket': b3, 'long_term_balanced_pool': balanced_pool, 'long_term_conservative_cash_pending': other_vehicles, 'kiwisaver': ks, 'fund_switch_pending': not_left + in_flight, 'other_pending_funds': max(0, pending_value - reserve_in_transit_addition), 'westpac_term_deposits': westpac, 'gentrack_value': gt, 'family_set_aside_account': family, 'nottingham_estimate': n('property_nottingham'), 'plan_total_excluding_primary_home': total, 'plan_total_excluding_kiwisaver_and_primary_home': total - ks}.items()}
+    return {k: money(v) for k, v in {'cash_bucket': b1, 'cash_bucket_simplicity_cash_fund': reserve_cash_fund, 'cash_bucket_in_transit': reserve_in_transit, 'cash_bucket_sharesies_in_transit': b1_in_transit, 'bridge_bucket': b2, 'long_term_bucket': b3, 'long_term_balanced_pool': balanced_pool, 'long_term_conservative_cash_pending': other_vehicles, 'kiwisaver': ks, 'fund_switch_pending': not_left + in_flight, 'other_pending_funds': max(0, pending_value - reserve_in_transit_addition), 'westpac_term_deposits': westpac, 'gentrack_value': gt, 'family_set_aside_account': family, 'nottingham_estimate': n('property_nottingham'), 'plan_total_excluding_primary_home': total, 'plan_total_excluding_kiwisaver_and_primary_home': total - ks}.items()}
 
 
 def accounts(state):

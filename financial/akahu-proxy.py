@@ -22,7 +22,7 @@ BACKUP_DIR  = os.path.join(DATA_DIR, "backups")
 # merges any dates it doesn't already have into its own history on load.
 AUTO_SNAP_FILE = os.path.join(DATA_DIR, "auto-snapshots.json")
 
-VERSION = "2.0.35"
+VERSION = "2.0.36"
 STORE = StateStore(DATA_DIR)
 
 # Bank names and roles match the dashboard. Empty funds must stay empty.
@@ -548,9 +548,15 @@ def build_snapshot():
         p = s["b2_pending"]
         arrived = max(0, n("conservative_balance") + n("b2_balance") + n("b2_cash") - float(p.get("baseline") or 0))
         pending = max(0, float(p.get("amount") or 0) - arrived)
+    # Money on its way into Sharesies Bucket 1 (b1_pending): count what hasn't shown up yet.
+    b1_pending = 0
+    if isinstance(s.get("b1_pending"), dict):
+        p = s["b1_pending"]
+        bucket1 = b1_savings if b1_savings is not None else float((s.get("sharesies") or {}).get("bucket1") or 0)
+        b1_pending = max(0, float(p.get("amount") or 0) - max(0, bucket1 - float(p.get("baseline") or 0)))
     return {
         "date": datetime.date.today().isoformat(),
-        "b1_float": n("b1_float"), "b1_td6": n("b1_td6"), "b1_td12": n("b1_td12"),
+        "b1_float": round(n("b1_float") + b1_pending, 2), "b1_td6": n("b1_td6"), "b1_td12": n("b1_td12"),
         "b2": max(0, n("conservative_balance") - shift) + n("b2_cash") + pending,
         "b3": n("b3_balance") + n("b2_balance") + shift + flight, "ks": n("ks_balance"),
         "nwExtra": n("property_nottingham") + n("gentrack_shares") * n("gentrack_price")

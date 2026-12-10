@@ -459,6 +459,18 @@
     return Math.max(0, (+state.b2_pending.amount||0) - arrived);
   }
 
+  // Money on its way into Sharesies Bucket 1 (Dec 2026: the Gentrack sale proceeds, less the family
+  // set-aside), tracked as b1_pending {amount, baseline, since, note}. b1_float comes from the feed,
+  // so the placeholder sits beside it: whatever Bucket 1 gains above the baseline counts as arrived,
+  // and only the rest is added — the money is never counted twice.
+  function b1PendingRemaining() {
+    const p = state.b1_pending;
+    if (!p) return 0;
+    const bucket1 = +((state.sharesies || {}).bucket1) || 0;
+    const arrived = Math.max(0, bucket1 - (+p.baseline || 0));
+    return Math.round(Math.max(0, (+p.amount || 0) - arrived) * 100) / 100;
+  }
+
   // Sep 2026: $1.8M switched Conservative -> Balanced. A Simplicity switch settles the sell and
   // the buy on different days and Akahu lags both, so for a few days the money either still shows
   // in Conservative or is briefly in neither fund. Track both legs explicitly so the bucket split
@@ -478,7 +490,8 @@
   }
 
   function totalsFromState() {
-    const b1 = (+state.b1_float||0) + (+state.b1_td6||0) + (+state.b1_td12||0);
+    const b1_pending = b1PendingRemaining();
+    const b1 = (+state.b1_float||0) + (+state.b1_td6||0) + (+state.b1_td12||0) + b1_pending;
     // Sep 2026: everything outside KiwiSaver sits in one Simplicity Conservative Fund, so B2 and
     // B3 are no longer separate vehicles — they are notional slices of a single pool. Deployed
     // per-fund balances are counted first and the Conservative pool fills B2 to target, remainder
@@ -519,7 +532,7 @@
     const investable = buckets + preBucket + shares + nottingham;
     // Pre-65 pool (everything except KiwiSaver, which unlocks at 65)
     const preKs = investable - ks;
-    return { b1, b2, b2_balanced, b2_cash, b2_pending, conservative, bridgeVehicles, balancedPool, b3, ks, switchInTransit: sw.notYetLeft + sw.inFlight, westpac, gtVal, shares, preBucket, nottingham, family, total: investable, preKs };
+    return { b1, b1_pending, b2, b2_balanced, b2_cash, b2_pending, conservative, bridgeVehicles, balancedPool, b3, ks, switchInTransit: sw.notYetLeft + sw.inFlight, westpac, gtVal, shares, preBucket, nottingham, family, total: investable, preKs };
   }
 
   // ========== Amortization ==========
@@ -1139,6 +1152,12 @@
     if (b1Tds < TRIGGERS.b1_refill_threshold) b1HTML += '<div><span class="dot bad"></span>TDs at $' + Math.round(b1Tds/1000) + 'K — below $150K threshold: top up $125K from B3 (Balanced)</div>';
     else b1HTML += '<div><span class="dot ok"></span>TDs at $' + Math.round(b1Tds/1000) + 'K — above $150K threshold</div>';
     if ((+state.b1_float||0) < 30000) b1HTML += '<div><span class="dot warn"></span>Float below $30K — top up to ~$50K from maturing TD at next 6-month review</div>';
+    { const row = document.getElementById('b1PendingRow');
+      if (row) {
+        row.style.display = t.b1_pending > 0 ? '' : 'none';
+        setText('b1PendingAmt', fmt(t.b1_pending));
+        setText('b1PendingLabel', (state.b1_pending && state.b1_pending.label) || 'In transit to Sharesies Bucket 1');
+      } }
     document.getElementById('b1Triggers').innerHTML = b1HTML;
     document.getElementById('b1Status').className = 'status ' + (b1Tds < TRIGGERS.b1_refill_threshold ? 'bad' : 'ok');
     document.getElementById('b1Status').textContent = b1Tds < TRIGGERS.b1_refill_threshold ? 'REFILL' : 'OK';
@@ -4301,7 +4320,9 @@
       }
     }
     if (state.sharesies) applySharesiesBalances();
-    else {
+    // The Bucket 1 placeholder clears once (virtually) all of it has shown up in the feed.
+    if (state.b1_pending && b1PendingRemaining() <= (+state.b1_pending.amount || 0) * 0.02) state.b1_pending = null;
+    if (!state.sharesies) {
       const bnzB1 = accounts.find(x => (x.connection && x.connection.name) === 'BNZ' && x.name === 'Bucket 1');
       if (bnzB1 && bnzB1.balance && typeof bnzB1.balance.current === 'number')
         state.b1_float = Math.round((bnzB1.balance.current + (+state.b1_cash_fund || 0)) * 100) / 100;
@@ -4516,7 +4537,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.35'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.36'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}
@@ -4615,6 +4636,10 @@
   on('b3PendingArrived', 'click', () => {
     if (!state.b2_pending || !confirm('Has the transfer fully arrived in Simplicity? It will stop being counted as in transit.')) return;
     state.b2_pending = null; saveState(); render();
+  });
+  on('b1PendingArrived', 'click', () => {
+    if (!state.b1_pending || !confirm('Has the money fully arrived in Sharesies Bucket 1? It will stop being counted as in transit.')) return;
+    state.b1_pending = null; saveState(); render();
   });
   on('saveManualHoldings', 'click', saveManualHoldings);
   on('cancelManualHoldings', 'click', () => document.getElementById('manualDialog').close());

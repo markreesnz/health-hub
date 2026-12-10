@@ -262,7 +262,7 @@ test('Bucket 2 is removed: everything outside KiwiSaver counts in B3', () => {
   const grab = name => { const i = src.indexOf('  function '+name+'('); const j = src.indexOf('\n  }\n', i); assert.ok(i >= 0 && j > i, name); return src.slice(i, j+4); };
   const targets = src.match(/const TARGETS = \{[^}]*\};/)[0];
   const totals = state => { const c = {state}; vm.createContext(c);
-    vm.runInContext(targets+grab('b2PendingRemaining')+grab('switchInFlight')+grab('totalsFromState')+';result=totalsFromState();', c); return c.result; };
+    vm.runInContext(targets+grab('b1PendingRemaining')+grab('b2PendingRemaining')+grab('switchInFlight')+grab('totalsFromState')+';result=totalsFromState();', c); return c.result; };
   const all = totals({conservative_balance:0, b2_balance:4000000, ks_balance:500000});
   assert.equal(all.b2, 0); assert.equal(all.b3, 4000000); assert.equal(all.ks, 500000);
   const mixed = totals({conservative_balance:300000, b2_balance:3700000, b2_cash:10000});
@@ -283,4 +283,22 @@ test('forecast reset: drops the spending override and plans to 95, once', () => 
   assert.equal(r.projection.spend, undefined); assert.equal(r.projection.longevityAge, 95); assert.equal(r.projection.realB3, 3.5);
   r.projection.spend = 120000; const r2 = migrations().applyMigrations(r);
   assert.equal(r2.projection.spend, 120000);
+});
+test('Gentrack proceeds placeholder: added once to Bucket 1 and shrinks as money lands', () => {
+  const s = {...initial(), schemaVersion:1, migrations:{receipt_paid_nov2026:true,transit_landed_nov2026:true,groceries_out_of_pool_nov2026:true,commitments_nov2026:true,sharesies_dec2026:true,forecast_reset_dec2026:true}};
+  const r = migrations().applyMigrations(clone(s));
+  assert.equal(r.b1_pending.amount, 87388); assert.equal(r.b1_pending.baseline, 50115.35);
+  r.b1_pending = null; assert.equal(migrations().applyMigrations(r).b1_pending, null);
+  const src = fs.readFileSync(__dirname+'/app.js','utf8');
+  const grab = name => { const i = src.indexOf('  function '+name+'('); const j = src.indexOf('\n  }\n', i); assert.ok(i >= 0 && j > i, name); return src.slice(i, j+4); };
+  const targets = src.match(/const TARGETS = \{[^}]*\};/)[0];
+  const totals = state => { const c = {state}; vm.createContext(c);
+    vm.runInContext(targets+grab('b1PendingRemaining')+grab('b2PendingRemaining')+grab('switchInFlight')+grab('totalsFromState')+';result=totalsFromState();', c); return c.result; };
+  const base = { b1_float: 50115.35, sharesies: { bucket1: 50115.35 }, b1_pending: { amount: 87388, baseline: 50115.35 } };
+  assert.equal(totals(base).b1_pending, 87388);
+  assert.equal(Math.round(totals(base).b1 * 100) / 100, 137503.35);
+  const half = { ...base, b1_float: 90115.35, sharesies: { bucket1: 90115.35 } };
+  assert.equal(totals(half).b1_pending, 47388); assert.equal(Math.round(totals(half).b1 * 100) / 100, 137503.35);
+  const all = { ...base, b1_float: 137503.35, sharesies: { bucket1: 137503.35 } };
+  assert.equal(totals(all).b1_pending, 0); assert.equal(Math.round(totals(all).b1 * 100) / 100, 137503.35);
 });

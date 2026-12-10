@@ -1,3 +1,6 @@
+## 2.0.36
+- Bucket 1 can carry money on its way into Sharesies Bucket 1 (`b1_pending`): counted until the feed shows it, shrinking as it lands, with an Arrived button. Seeded once with the Gentrack proceeds: $87,388 (about $170,738 net, less $83,350 for the Kids account), measured against Bucket 1 at $50,115.35 on 10 Dec 2026. The nightly snapshot counts it too.
+
 ## 2.0.35
 - Recent activity no longer marks scheduled bills red (Family payments, water, rates, power, internet): they land in full in week 1 and were being graded against half the fortnight.
 

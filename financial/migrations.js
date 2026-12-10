@@ -303,5 +303,14 @@
       if (s.projection) { delete s.projection.spend; s.projection.longevityAge = 95; }
       s.migrations.forecast_reset_dec2026 = true;
     }
+    // 10 Dec 2026: Mark sold 34,600 Gentrack shares (gross $172,027.74; about $170,738 after
+    // brokerage). $83,350 goes to the Kids account for the family set-aside; the other $87,388 is
+    // headed for Sharesies Bucket 1. Count it in Bucket 1 until it lands. The baseline is Bucket 1
+    // on 10 Dec ($50,115.35), fixed so a later load can't mistake arrived money for the base.
+    if (!s.migrations.gtk_proceeds_dec2026) {
+      if (!s.b1_pending) s.b1_pending = { amount: 87388, baseline: 50115.35, since: '2026-12-10',
+        label: 'Gentrack proceeds in transit (net of $83,350 for Kids)' };
+      s.migrations.gtk_proceeds_dec2026 = true;
+    }
     return s;
   }
