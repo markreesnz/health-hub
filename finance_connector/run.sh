@@ -10,8 +10,8 @@ if [ ! -s /data/proxy_secret ]; then
 fi
 chmod 600 /data/proxy_secret
 
-mkdir -p /data/jobs /share/finance_connector/planning
-chmod 700 /share/finance_connector /share/finance_connector/planning
+mkdir -p /data/jobs /share/finance_connector/planning /share/finance_connector/edit-backups
+chmod 700 /share/finance_connector /share/finance_connector/planning /share/finance_connector/edit-backups
 python3 - "$FINANCE_URL" <<'PY'
 import json, sys
 json.dump({'finance_url': sys.argv[1], 'jobs_dir': '/data/jobs'}, open('/data/connection.json', 'w'))
@@ -40,5 +40,6 @@ PY
 export FINANCE_CONFIG=/data/connection.json
 export FINANCE_PROXY_SECRET_FILE=/data/proxy_secret
 export FINANCE_PLANNING_DIR=/share/finance_connector/planning
+export FINANCE_EDIT_BACKUP_DIR=/share/finance_connector/edit-backups
 echo "[finance-connector] MCP server listening on :8099 (private network only)"
 exec python3 /app/server.py http

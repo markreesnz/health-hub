@@ -100,17 +100,58 @@ class AssignReserveTransitToB1(Operation):
     reported_date: str
 
 
+class ManualHolding(Operation):
+    action: Literal['set_manual_holding']
+    field: str
+    value: Annotated[float, Field(allow_inf_nan=False, strict=False)]
+    note: Annotated[str, Field(max_length=500)] = ''
+
+
 class Undo(Operation):
     action: Literal['undo_edit']
     request_id: str
 
 
-EditOperation = Annotated[Union[Categorise, Reimburse, MatchReimbursement, CategoryBudget, AccountBudget, PayCycle, PlanningContext, ReserveTransfer, ReserveTransferIntent, ReserveTransferInTransit, AssignReserveTransitToB1, Undo], Field(discriminator='action')]
+EditOperation = Annotated[Union[Categorise, Reimburse, MatchReimbursement, CategoryBudget, AccountBudget, PayCycle, PlanningContext, ReserveTransfer, ReserveTransferIntent, ReserveTransferInTransit, AssignReserveTransitToB1, ManualHolding, Undo], Field(discriminator='action')]
 Operations = Annotated[list[EditOperation], Field(min_length=1, max_length=20)]
 VALIDATOR = TypeAdapter(Operations)
 CATEGORIES = {c['name'] for c in CONTRACT['categories']}
 ACCOUNTS = {'Living Well', 'Accruals', 'Savings'}
 NAMESPACE = 'financeConnector'
+# Holdings the Finance app only ever takes from a person (its manual-values editor). Nothing syncs
+# over them, so an edit here sticks. Integer fields are share counts; the rest are dollars.
+MANUAL_HOLDINGS = {
+    'gentrack_shares': 'Gentrack share count',
+    'b1_td6': 'BNZ 6-month term deposit',
+    'b1_td12': 'BNZ 12-month term deposit',
+}
+INTEGER_HOLDINGS = {'gentrack_shares'}
+# Plan fields the app overwrites from a feed. Editing them would be silently undone by the next sync.
+FED_FIELDS = {
+    'b1_float': 'Bucket 1 cash is recalculated on every sync from the Sharesies Bucket 1 feed plus the Simplicity Cash Fund',
+    'b2_balance': 'the Simplicity Balanced Fund balance comes from the Akahu feed',
+    'ks_balance': 'the KiwiSaver balance comes from the Akahu feed',
+    'conservative_balance': 'the Simplicity Conservative Fund balance comes from the Akahu feed',
+    'gentrack_price': 'the Gentrack price comes from the app’s share-price feed',
+}
+
+
+def utc_stamp():
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def manual_value(field, value):
+    if field in FED_FIELDS:
+        raise FinanceError('%s is not a manual holding: %s, so an edit would be overwritten. Manual holdings: %s.' % (field, FED_FIELDS[field], ', '.join(MANUAL_HOLDINGS)))
+    if field not in MANUAL_HOLDINGS:
+        raise FinanceError('Unknown manual holding. Allowed fields: %s.' % ', '.join(MANUAL_HOLDINGS))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise FinanceError('A manual holding must be a number.')
+    if field in INTEGER_HOLDINGS:
+        if value < 0 or value != int(value):
+            raise FinanceError('%s must be a whole number of shares, zero or more.' % field)
+        return int(value)
+    return currency(value)
 
 
 def currency(value):
@@ -167,9 +208,17 @@ def assign(state, path, entry):
         parent.pop(key, None)
 
 
-def plan(state, operations):
-    """Validate operations and derive exact field changes without mutating input."""
+def plan(state, operations, stamp=None):
+    """Validate operations and derive exact field changes without mutating input.
+
+    stamp is the manualUpdatedAt written by manual-holding edits; preview fixes it so apply
+    reproduces exactly the changes that were shown."""
+    for op in operations if isinstance(operations, list) else []:
+        # Reject strings like "100" before pydantic's lax mode coerces them.
+        if isinstance(op, dict) and op.get('action') == 'set_manual_holding' and (isinstance(op.get('value'), bool) or not isinstance(op.get('value'), (int, float))):
+            raise FinanceError('A manual holding must be a number.')
     operations = VALIDATOR.validate_python(operations)
+    stamp = stamp or utc_stamp()
     output = copy.deepcopy(state)
     patches = []
 
@@ -390,6 +439,13 @@ def plan(state, operations):
                 'simplicity_cash_fund_in_transit': float(transfer['amount']),
                 'bucket_1_liquid_total': aggregate,
             })
+        elif isinstance(op, ManualHolding):
+            value = manual_value(op.field, op.value)
+            before = value_at(output, [op.field])
+            if before['present'] and before['value'] == value:
+                continue
+            set_value([op.field], value)
+            set_value(['manualUpdatedAt'], stamp)
         elif isinstance(op, Undo):
             receipt = edits(output).get(op.request_id)
             if not receipt:
@@ -412,13 +468,35 @@ def preview_dir(connection):
 def preview(connection, operations):
     connection.check_contract()
     data = connection.dataset()
-    _, changes, normalised = plan(data['state'], operations)
+    stamp = utc_stamp()
+    _, changes, normalised = plan(data['state'], operations, stamp)
     if not changes:
         return {'status': 'no_change', 'metadata': metadata(data), 'message': 'The requested settings already match the saved data.'}
     ident = uuid.uuid4().hex
-    draft = {'preview_id': ident, 'base_revision': data['revision'], 'operations': normalised, 'changes': changes, 'created_at': datetime.now(timezone.utc).isoformat()}
+    draft = {'preview_id': ident, 'base_revision': data['revision'], 'operations': normalised, 'changes': changes, 'stamp': stamp, 'created_at': datetime.now(timezone.utc).isoformat()}
     atomic_json(preview_dir(connection) / (ident + '.json'), draft)
     return {**draft, 'status': 'preview', 'message': 'No changes saved yet. Apply this preview only for changes the user requested. A concurrent save invalidates this preview.', 'budget_note': 'Category allowances and account allocations are separate settings. Changing a budget does not transfer money.'}
+
+
+BACKUPS_KEPT = 30
+
+
+def backup_dir(connection):
+    import os
+    path = Path(os.environ.get('FINANCE_EDIT_BACKUP_DIR') or Path(connection.config['jobs_dir']).parent / 'edit-backups')
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return path
+
+
+def backup_dataset(connection, data, request_id):
+    """Write the whole dataset as it stands before an edit, then keep only the newest copies."""
+    directory = backup_dir(connection)
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    path = directory / ('finance-rev%s-%s-%s.json' % (data['revision'], stamp, request_id))
+    atomic_json(path, data)
+    for old in sorted(directory.glob('finance-rev*.json'), key=lambda p: p.stat().st_mtime)[:-BACKUPS_KEPT]:
+        old.unlink(missing_ok=True)
+    return str(path)
 
 
 def apply(connection, preview_id, request_id):
@@ -437,10 +515,11 @@ def apply(connection, preview_id, request_id):
     if data['revision'] != draft['base_revision']:
         raise FinanceError('The saved dataset changed after this preview. No edit applied. Read the current data and create a fresh preview.')
     connection.check_contract()
-    state, changes, operations = plan(data['state'], draft['operations'])
+    state, changes, operations = plan(data['state'], draft['operations'], draft.get('stamp'))
     if changes != draft['changes']:
         raise FinanceError('The edit preview no longer matches. Create a new preview.')
-    receipt = {'request_id': request_id, 'preview_id': preview_id, 'applied_at': datetime.now(timezone.utc).isoformat(), 'base_revision': data['revision'], 'saved_revision': data['revision'] + 1, 'operations': operations, 'changes': changes}
+    backup = backup_dataset(connection, data, request_id)
+    receipt = {'request_id': request_id, 'preview_id': preview_id, 'applied_at': datetime.now(timezone.utc).isoformat(), 'base_revision': data['revision'], 'saved_revision': data['revision'] + 1, 'operations': operations, 'changes': changes, 'backup': backup}
     state.setdefault(NAMESPACE, {}).setdefault('edits', {})[request_id] = receipt
     mutation_id = 'finance-edit-' + hashlib.sha256(request_id.encode()).hexdigest()
     result = connection.save_state(data['revision'], state, mutation_id)

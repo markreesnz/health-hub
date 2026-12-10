@@ -1,3 +1,7 @@
+## 1.0.24
+- New edit operation `set_manual_holding` (preview, apply, receipt, undo): sets one of the app's manual holdings — `gentrack_shares` (whole shares), `b1_td6`, `b1_td12` (dollars) — and stamps `manualUpdatedAt`. Unknown fields, negative or non-numeric values are refused, and so are feed-driven fields (`b1_float`, `b2_balance`, `ks_balance`, `conservative_balance`, `gentrack_price`), which the next sync would overwrite.
+- Every applied edit now first writes a full copy of the dataset to `/share/finance_connector/edit-backups` (newest 30 kept); the receipt records the file.
+
 ## 1.0.23
 - Verify Finance 2.0.35 (Recent activity colouring; no data changes).
 

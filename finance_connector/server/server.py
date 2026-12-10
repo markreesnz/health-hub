@@ -115,13 +115,13 @@ def finance_fortnight(as_of: str | None = None) -> dict[str, Any]:
 
 @mcp.tool(annotations=PREVIEW)
 def finance_preview_edit(operations: editing.Operations) -> dict[str, Any]:
-    """Prepare exact before/after changes for up to 20 user-requested edits without saving financial data. Supports categorise_transaction, split_reimbursement, match_reimbursement using an actual incoming credit, set_category_budget (default fortnight), set_account_budget (fortnight), set_pay_cycle (confirmed payday), set_planning_context, record_reserve_transfer, record_reserve_transfer_intent, mark_reserve_transfer_in_transit, assign_reserve_transit_to_b1, and undo_edit. Inspect the returned preview before applying; category budgets do not automatically change account allocations."""
+    """Prepare exact before/after changes for up to 20 user-requested edits without saving financial data. Supports categorise_transaction, split_reimbursement, match_reimbursement using an actual incoming credit, set_category_budget (default fortnight), set_account_budget (fortnight), set_pay_cycle (confirmed payday), set_planning_context, record_reserve_transfer, record_reserve_transfer_intent, mark_reserve_transfer_in_transit, assign_reserve_transit_to_b1, set_manual_holding (field, value, optional note; updates manualUpdatedAt) and undo_edit. set_manual_holding accepts only the app's manual holdings: gentrack_shares (whole shares), b1_td6 and b1_td12 (dollars, two decimals, never negative). Feed-driven fields (b1_float, b2_balance, ks_balance, conservative_balance, gentrack_price) are refused because the next sync overwrites them. Inspect the returned preview before applying; category budgets do not automatically change account allocations."""
     return editing.preview(Connection(), operations)
 
 
 @mcp.tool(annotations=EDIT)
 def finance_apply_edit(preview_id: str, request_id: str) -> dict[str, Any]:
-    """Save a previously previewed edit that the user requested. A stale preview is rejected. Use a unique 8–80 character request ID with letters/digits/hyphens/underscores; reuse this request ID and preview ID after any uncertain response. Saves a durable before/after receipt and uses the app’s revision protection and backup path. Does not move money."""
+    """Save a previously previewed edit that the user requested. A stale preview is rejected. Use a unique 8–80 character request ID with letters/digits/hyphens/underscores; reuse this request ID and preview ID after any uncertain response. Backs up the whole dataset first (the receipt names the file), saves a durable before/after receipt and uses the app’s revision protection. Does not move money."""
     return editing.apply(Connection(), preview_id, request_id)
 
 

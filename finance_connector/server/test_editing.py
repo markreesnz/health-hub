@@ -136,4 +136,50 @@ class EditingTests(unittest.TestCase):
             c.data['state']['transactions'][0]['amount']=-1
             with self.assertRaises(FinanceError): editing.preview(c,[{'action':'undo_edit','request_id':'test-request-3'}])
 
+def holding(field='gentrack_shares', value=0, **kw): return {'action':'set_manual_holding','field':field,'value':value,**kw}
+
+class ManualHoldingTests(unittest.TestCase):
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory(); self.c=Fake(self.dir.name)
+        self.c.data['state'].update({'gentrack_shares':34600,'gentrack_price':4.95,'manualUpdatedAt':'2026-11-09T20:22:21.070Z'})
+    def tearDown(self): self.dir.cleanup()
+    def test_preview_shows_exact_before_and_after_without_saving(self):
+        draft=editing.preview(self.c,[holding(note='Sold via MUFG 10 Dec 2026')])
+        self.assertEqual(self.c.saves,0)
+        paths={tuple(ch['path']):ch for ch in draft['changes']}
+        self.assertEqual(paths[('gentrack_shares',)]['before'],{'present':True,'value':34600})
+        self.assertEqual(paths[('gentrack_shares',)]['after'],{'present':True,'value':0})
+        self.assertEqual(paths[('manualUpdatedAt',)]['before']['value'],'2026-11-09T20:22:21.070Z')
+        self.assertEqual(paths[('manualUpdatedAt',)]['after']['value'],draft['stamp'])
+        self.assertEqual(draft['operations'][0]['note'],'Sold via MUFG 10 Dec 2026')
+    def test_apply_backs_up_saves_receipt_and_undo_restores(self):
+        draft=editing.preview(self.c,[holding(),holding('b1_td6',130000.5)])
+        result=editing.apply(self.c,draft['preview_id'],'holding-req-1')
+        state=self.c.data['state']
+        self.assertEqual((state['gentrack_shares'],state['b1_td6'],state['manualUpdatedAt']),(0,130000.5,draft['stamp']))
+        receipt=state['financeConnector']['edits']['holding-req-1']
+        self.assertEqual(receipt,result['receipt'])
+        backup=Path(receipt['backup'])
+        self.assertTrue(backup.exists())
+        import json
+        self.assertEqual(json.loads(backup.read_text())['state']['gentrack_shares'],34600)
+        self.assertEqual(json.loads(backup.read_text())['revision'],1)
+        undo=editing.preview(self.c,[{'action':'undo_edit','request_id':'holding-req-1'}])
+        editing.apply(self.c,undo['preview_id'],'holding-undo-1')
+        state=self.c.data['state']
+        self.assertEqual((state['gentrack_shares'],state['b1_td6'],state['manualUpdatedAt']),(34600,125000,'2026-11-09T20:22:21.070Z'))
+    def test_stale_preview_is_rejected_without_saving(self):
+        draft=editing.preview(self.c,[holding()])
+        self.c.data['revision']+=1
+        with self.assertRaises(FinanceError): editing.apply(self.c,draft['preview_id'],'holding-req-2')
+        self.assertEqual((self.c.saves,self.c.data['state']['gentrack_shares']),(0,34600))
+    def test_rejects_unknown_fed_negative_and_non_numeric(self):
+        for op in (holding('b1_float',137503.35), holding('ks_balance',1.0), holding('b2_balance',1.0), holding('gentrack_price',4.9719),
+                   holding('property_kensington',1.0), holding('nonsense',1.0), holding('b1_td6',-1.0), holding('gentrack_shares',-5),
+                   holding('gentrack_shares',10.5), holding('b1_td6',1.001), holding('b1_td6','100'), holding('b1_td6',True), holding('b1_td6',None)):
+            with self.subTest(op=op), self.assertRaises(Exception): editing.plan(self.c.data['state'],[op])
+        with self.assertRaisesRegex(FinanceError,'overwritten'): editing.plan(self.c.data['state'],[holding('b1_float',137503.35)])
+    def test_unchanged_value_is_a_no_op(self):
+        self.assertEqual(editing.preview(self.c,[holding(value=34600)])['status'],'no_change')
+
 if __name__=='__main__': unittest.main()
