@@ -1,3 +1,6 @@
+## 2.0.37
+- The BNZ term deposit that matured 8 Dec 2026 rolled over on 4 Dec: now 364 days at 4.25%, maturing 3 Dec 2027. Label and maturity date updated; the settlement check no longer counts it as reachable before Nottingham settles.
+
 ## 2.0.36
 - Bucket 1 can carry money on its way into Sharesies Bucket 1 (`b1_pending`): counted until the feed shows it, shrinking as it lands, with an Arrived button. Seeded once with the Gentrack proceeds: $87,388 (about $170,738 net, less $83,350 for the Kids account), measured against Bucket 1 at $50,115.35 on 10 Dec 2026. The nightly snapshot counts it too.
 

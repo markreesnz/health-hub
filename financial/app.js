@@ -674,7 +674,7 @@
   const SETTLE_BASE     = '2026-12-15';   // original plan assumption
   const NOTT_RATES_FN   = 364.29;         // per fortnight
   const NOTT_WATER_QTR  = 811.94;         // per quarter
-  const TD6_MATURES     = '2026-12-08';
+  const TD6_MATURES     = '2027-12-03';   // rolled over 4 Dec 2026: 364 days at 4.25%
   const TD12_MATURES    = '2027-06-08';
 
   function renderSettlement() {
@@ -4092,7 +4092,7 @@
 
   // ========== Controls ==========
   const MANUAL_FIELDS = [
-    ['b1_td6', 'BNZ 6-month term deposit'], ['b1_td12', 'BNZ 12-month term deposit'],
+    ['b1_td6', 'BNZ term deposit (matures 3 Dec 2027)'], ['b1_td12', 'BNZ term deposit (matures 8 Jun 2027)'],
     ['gentrack_shares', 'Gentrack share count'],
     ['property_nottingham', 'Nottingham property estimate'],
     ['westpac_td_jun18', 'Westpac term deposit 1'], ['westpac_td_jun20', 'Westpac term deposit 2'],
@@ -4537,7 +4537,7 @@
     let ok = await fetchSync();
     let refreshed = false;
     try {
-      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.36'}});
+      const response = await fetch(API + '/refresh', {method:'POST', headers:{'X-Finance-Client':'2.0.37'}});
       const result = await response.json(); refreshed = response.ok && result.success;
       if (refreshed) { state.lastBackgroundRefresh = new Date().toISOString(); saveState(); }
     } catch (_) {}

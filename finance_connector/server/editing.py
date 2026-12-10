@@ -122,8 +122,8 @@ NAMESPACE = 'financeConnector'
 # over them, so an edit here sticks. Integer fields are share counts; the rest are dollars.
 MANUAL_HOLDINGS = {
     'gentrack_shares': 'Gentrack share count',
-    'b1_td6': 'BNZ 6-month term deposit',
-    'b1_td12': 'BNZ 12-month term deposit',
+    'b1_td6': 'BNZ term deposit maturing 3 Dec 2027 (rolled over 4 Dec 2026)',
+    'b1_td12': 'BNZ term deposit maturing 8 Jun 2027',
 }
 INTEGER_HOLDINGS = {'gentrack_shares'}
 # Plan fields the app overwrites from a feed. Editing them would be silently undone by the next sync.

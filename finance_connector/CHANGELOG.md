@@ -1,3 +1,6 @@
+## 1.0.26
+- Verify Finance 2.0.37. Manual holding descriptions name each term deposit by maturity date.
+
 ## 1.0.25
 - Verify Finance 2.0.36. Plan totals include the Bucket 1 in-transit placeholder (`cash_bucket_sharesies_in_transit`), counting only what hasn't landed.
 
