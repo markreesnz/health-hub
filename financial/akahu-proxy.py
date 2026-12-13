@@ -919,7 +919,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     url = f"http://localhost:{PORT}"
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    # FIN_HOST lets the cloud build listen on loopback only; the add-on keeps 0.0.0.0.
+    server = ThreadingHTTPServer((os.environ.get("FIN_HOST", "0.0.0.0"), PORT), Handler)
     print(f"Opening dashboard at {url}")
     print("Keep this terminal open while using the dashboard.")
     print("Ctrl+C to stop.\n")
