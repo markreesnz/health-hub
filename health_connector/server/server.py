@@ -16,16 +16,18 @@ from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 import cloud
 import hub
 import previews
+import reads
 from hub import HealthError
 
 INSTRUCTIONS = '''Access Mark's Health Hub (hosted on his always-on Home Assistant): today's food log scored against ZOE's rules, drinks logged against his alcohol rules and 30-day reset, date-range summaries with weight/HRV/sleep, his targets, and the Sunday weekly review. Be plain and non-judgemental; report rules kept or broken as facts.
 Call health_targets before advising: it is the authoritative list of his food targets (ZOE rules: 30 different plants a week, 3 fermented portions and 30 g fibre a day, minimal medium/high-risk processed food on the ZOE-style processed-food risk scale, a 12-hour eating window; gluten-, dairy- and egg-free, no liver or oysters) and alcohol rules (30-day reset, then dry Mon-Thu, max 2 NZ standard drinks, nothing after 8pm). Use health_food_sleep to answer how food and drink affect his sleep, and say how many nights a comparison rests on. Drink days are "drink", "dry" (confirmed), "unknown" (not logged — never assume dry) or "future". The drinking day rolls over at 05:00.
-Writes are preview-then-apply, like the Finance connector: health_preview_log_drink or health_preview_log_meal computes exactly what would be saved and returns a preview_id; health_apply saves it. Only log what Mark asked you to log. Pass a request_id you choose (8-80 characters) and reuse the same preview_id and request_id if a response is uncertain — the write lands once. Check parsed meal portions with Mark when they look off and re-preview instead of applying. Never invent intake or numbers that are not in the data.'''
+Food log: Health Hub is Mark's food record (MacroFactor is no longer written to). Log food with health_preview_log_food, giving your own numbers for each food as eaten (staple, label, USDA or MacroFactor history: kcal, macros, fibre and a nutrients panel with the main micronutrients, MacroFactor nutrient names); the hub adds ZOE inputs you leave out. Read a day with health_food_log and daily weight with health_weight. health_preview_log_meal instead lets the hub estimate everything from free text. Log alcoholic drinks with health_preview_log_drink, never as food; a finished day with food and no drinks is marked a dry night by the hub.
+Writes are preview-then-apply, like the Finance connector: health_preview_log_drink, health_preview_log_food or health_preview_log_meal computes exactly what would be saved and returns a preview_id; health_apply saves it. Only log what Mark asked you to log. Pass a request_id you choose (8-80 characters) and reuse the same preview_id and request_id if a response is uncertain — the write lands once. Check parsed meal portions with Mark when they look off and re-preview instead of applying. Never invent intake or numbers that are not in the data.'''
 
 mcp = FastMCP('Health', instructions=INSTRUCTIONS, log_level='ERROR')
 
@@ -119,9 +121,49 @@ def health_preview_log_meal(
     return _wrap(previews.preview_meal, text, meal, date, time_eaten)
 
 
+class FoodItem(BaseModel):
+    """One food as eaten. All numbers are TOTALS for the portion eaten, not per 100 g."""
+    name: Annotated[str, Field(min_length=1, max_length=200, description='As it should read in the log, with the amount, e.g. "Regal cold smoked salmon (100 g)"')]
+    cal: Annotated[float, Field(ge=0, le=5000, description='kcal')]
+    protein: Annotated[float, Field(ge=0, le=500, description='g')]
+    carbs: Annotated[float, Field(ge=0, le=1000, description='g')]
+    fat: Annotated[float, Field(ge=0, le=500, description='g')]
+    fibre: Annotated[float, Field(ge=0, le=200, description='g')]
+    grams: Annotated[float | None, Field(gt=0, le=5000, description='Portion weight, g')] = None
+    sugar: Annotated[float | None, Field(ge=0, le=1000, description='g')] = None
+    sodium_mg: Annotated[float | None, Field(ge=0, le=50000)] = None
+    nutrients: Annotated[dict[str, float] | None, Field(description='Full panel for the portion, MacroFactor names and units (e.g. saturatedFat g, potassium mg, calcium mg, iron mg, magnesium mg, zinc mg, vitaminC mg, vitaminD mcg, vitaminB12 mcg, folate mcg, vitaminA mcg); paste get_food_nutrients / a staple\'s panel scaled to the portion')] = None
+    plants: Annotated[list[str] | None, Field(description='Distinct plant species in it (veg, fruit, legumes, nuts, seeds, wholegrains); [] for none. Leave out to let the hub work it out')] = None
+    fermented: Annotated[float | None, Field(ge=0, le=10, description='Fermented portions with live cultures (sauerkraut 40 g = 1); leave out to let the hub decide')] = None
+    notes: Annotated[str | None, Field(max_length=500, description='Where the numbers came from (staple name, label, USDA id) and any guess, e.g. "salsa 30 g guessed"')] = None
+
+
+@mcp.tool(annotations=PREVIEW)
+def health_preview_log_food(
+    items: Annotated[list[FoodItem], Field(min_length=1, max_length=30)],
+    meal: Literal['breakfast', 'lunch', 'dinner', 'snack'],
+    date: Day | None = None,
+    time_eaten: Annotated[str | None, Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$', description='HH:MM NZ time eaten; default now when logging for today. Can backdate.')] = None,
+) -> dict:
+    """Preview logging food into Health Hub with YOUR numbers (no estimating by the hub): one item per food, or one item for a recipe with its totals. The hub keeps every number you give and only fills missing ZOE inputs (plants, fermented, processing). possible_duplicates lists a food with the same name already logged within 15 minutes. Nothing is saved until health_apply."""
+    return _wrap(previews.preview_food, [i.model_dump(exclude_none=True) for i in items], meal, date, time_eaten)
+
+
+@mcp.tool(annotations=READ)
+def health_food_log(date: Day | None = None) -> dict:
+    """One day's food log (default today, NZ): every item with time, meal, kcal, macros, fibre, nutrients panel, plants, source (claude / app / macrofactor) and notes; day totals, fibre/sodium/micronutrient totals, targets, ZOE rules status and the eating window."""
+    return _wrap(reads.food_log, date)
+
+
+@mcp.tool(annotations=READ)
+def health_weight(start_date: Day | None = None, end_date: Day | None = None) -> dict:
+    """Daily scale weight (kg) stored by Health Hub, one row per day ascending, with source (Withings or Apple Health) and time, plus the hub's smoothed trend weight and the latest reading. Defaults to the last 30 days; at most 366 days. A day with no weigh-in is null."""
+    return _wrap(reads.weight, start_date, end_date)
+
+
 @mcp.tool(annotations=WRITE)
 def health_apply(preview_id: str, request_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{8,80}$')]) -> dict:
-    """Save a previewed drink or meal. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
+    """Save a previewed drink, food or meal. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
     return _wrap(previews.apply, preview_id, request_id)
 
 

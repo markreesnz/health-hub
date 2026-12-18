@@ -4472,6 +4472,62 @@ def oura_daily(start: str = None, end: str = None, metrics: dict = None, today: 
             "rows": rows}
 
 
+WEIGHT_DAILY_MAX_DAYS = 366
+
+
+def weight_daily(start: str = None, end: str = None, metrics: dict = None, today: date = None) -> dict:
+    """One row per calendar day (Pacific/Auckland), ascending: the day's stored scale weight (kg) with its
+    source and time, and the smoothed trend weight the Weight screen uses (15% a day, gap-aware,
+    seeded from the 30 days before start). A reading more than 15% (or 5 kg) off the median of the
+    readings within 30 days either side is left out."""
+    today = today or _nz_now().date()
+    e = date.fromisoformat(end) if end else today
+    s = date.fromisoformat(start) if start else e - timedelta(days=OURA_DAILY_DEFAULT_DAYS - 1)
+    if s > e:
+        raise ValueError("start_date must be on or before end_date")
+    if (e - s).days + 1 > WEIGHT_DAILY_MAX_DAYS:
+        raise ValueError(f"at most {WEIGHT_DAILY_MAX_DAYS} days per request")
+    metrics = _load_metrics_store() if metrics is None else metrics
+    series = {}
+    for d, bucket in metrics.items():
+        m = (bucket or {}).get("weight")
+        if isinstance(m, dict) and isinstance(m.get("value"), (int, float)) and not isinstance(m.get("value"), bool):
+            series[d] = m
+    values = {d: m["value"] for d, m in series.items()}
+    seed = (s - timedelta(days=30)).isoformat()
+
+    def plausible(d, v):
+        # like _weight_plausible, but judged against readings on BOTH sides, so an odd first
+        # reading (nothing before it yet) is caught too
+        if not 30 <= v <= 300:
+            return False
+        lo, hi = (date.fromisoformat(d) - timedelta(days=30)).isoformat(), (date.fromisoformat(d) + timedelta(days=30)).isoformat()
+        near = [x for k, x in values.items() if lo <= k <= hi and k != d]
+        if not near:
+            return True
+        base = statistics.median(near)
+        return abs(v - base) <= max(base * 0.15, 5)
+
+    pts = sorted((d, v) for d, v in values.items() if seed <= d <= e.isoformat() and plausible(d, v))
+    kept = {d for d, _ in pts}
+    trend, rows, ti = _smoothed_trend(pts), [], 0
+    cur = None
+    for i in range((e - s).days + 1):
+        d = (s + timedelta(days=i)).isoformat()
+        while ti < len(trend) and trend[ti][0] <= d:
+            cur = trend[ti][1]
+            ti += 1
+        m = series.get(d) if d in kept else None
+        rows.append({"date": d, "weight_kg": m and round(m["value"], 2), "source": m and m.get("source"),
+                     "time": m and m.get("time"), "trend_kg": cur if cur is not None and d >= pts[0][0] else None})
+    latest = next((r for r in reversed(rows) if r["weight_kg"] is not None), None)
+    return {"start_date": s.isoformat(), "end_date": e.isoformat(), "timezone": "Pacific/Auckland",
+            "unit": "kg", "days": len(rows), "days_with_weight": sum(r["weight_kg"] is not None for r in rows),
+            "latest": latest, "rows": rows,
+            "note": "weight_kg is the stored scale reading for that day (Withings when connected, otherwise Apple "
+                    "Health via Health Auto Export); trend_kg is the hub's smoothed trend, not MacroFactor's."}
+
+
 def health_targets() -> dict:
     """Every target and rule the app scores against, in one place (for the connector)."""
     s = alcohol_settings()
@@ -4954,6 +5010,13 @@ def background_tick(st: dict, now: float = None):
                 oura_sync(7)
         except Exception as e:   # keep the loop alive whatever Oura does
             print("[oura] sync error:", e)
+    yday = (_nz_now().date() - timedelta(days=1)).isoformat()
+    if st.get("last_dry") != yday and _nz_now().strftime("%H:%M") >= DAY_ROLLOVER:
+        st["last_dry"] = yday
+        try:
+            food_mark_dry(yday)
+        except Exception as e:
+            print("[alcohol] dry-night check failed:", e)
     if not st.get("ha"):
         return
     states = _ha_request("/api/states", quiet=True)
@@ -5303,10 +5366,23 @@ def parse_food_photo(image_b64: str, media_type: str, note: str = "") -> list:
 
 def _recalc_totals(rec: dict):
     t = {"protein": 0, "carbs": 0, "fat": 0, "cal": 0}
+    n = {"fibre": 0.0, "sugar": 0.0, "sodium_mg": 0.0}
+    full = {}
     for i in rec.get("items", []):
         for k in t:
             t[k] += i.get(k) or 0
+        for k in n:
+            v = i.get(k)
+            n[k] += v if isinstance(v, (int, float)) else 0
+        for k, v in (i.get("nutrients") or {}).items():
+            if isinstance(v, (int, float)):
+                full[k] = full.get(k, 0) + v
     rec["totals"] = {k: round(v) for k, v in t.items()}
+    # fibre/sugar/sodium from every item; `nutrients` sums the full panels (MacroFactor names)
+    # of the items that carry one, so a micro total covers only those items
+    rec["nutrient_totals"] = {**{k: round(v, 1) for k, v in n.items()},
+                              "nutrients": {k: round(v, 2) for k, v in sorted(full.items())},
+                              "items_with_nutrients": sum(1 for i in rec.get("items", []) if i.get("nutrients"))}
 
 
 def _ensure_ids(rec: dict):
@@ -5381,7 +5457,36 @@ def parse_food_text(text: str) -> list:
 FOOD_ITEM_KEYS = {"name": str, "protein": (int, float), "carbs": (int, float), "fat": (int, float),
                   "cal": (int, float), "plants": list, "fibre": (int, float), "fermented": (int, float),
                   "grams": (int, float), "sugar": (int, float), "sodium_mg": (int, float),
-                  "nova": int, "eir": (int, float), "additives": list, "processing": dict}
+                  "nova": int, "eir": (int, float), "additives": list, "processing": dict,
+                  "nutrients": dict, "source": str, "notes": str}
+FOOD_SOURCES = ("claude", "app", "macrofactor")
+# MacroFactor nutrient names (as its get_food_nutrients / staples return them) → the log's flat fields
+NUTRIENT_FLAT = {"energy": "cal", "protein": "protein", "carbs": "carbs", "fat": "fat", "fiber": "fibre",
+                 "sugars": "sugar", "sodium": "sodium_mg"}
+
+
+def _clean_nutrients(n) -> dict:
+    """A full nutrient panel for the portion eaten: up to 80 numeric, non-negative values."""
+    if not isinstance(n, dict) or len(n) > 80:
+        raise ValueError("nutrients must be an object of at most 80 values")
+    out = {}
+    for k, v in n.items():
+        if not (isinstance(k, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", k)):
+            raise ValueError(f"bad nutrient name {k!r}")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v > 100000:
+            raise ValueError(f"nutrient {k} must be a number >= 0")
+        out[k] = round(float(v), 3)
+    return out
+
+
+def _flatten_nutrients(item: dict) -> dict:
+    """Fill the flat fields (cal, protein, carbs, fat, fibre, sugar, sodium_mg) from `nutrients`
+    where the item doesn't give them itself."""
+    for src, dst in NUTRIENT_FLAT.items():
+        v = (item.get("nutrients") or {}).get(src)
+        if item.get(dst) is None and isinstance(v, (int, float)):
+            item[dst] = round(v, 1)
+    return item
 
 
 def _eaten_at(at: str = None, day: str = None):
@@ -5412,7 +5517,18 @@ def add_food_items(items: list, meal: str, day: str = None, entry_id: str = None
     for i in items:
         if not isinstance(i, dict) or not isinstance(i.get("name"), str):
             raise ValueError("each item needs a name")
-        clean.append({k: v for k, v in i.items() if k in FOOD_ITEM_KEYS and isinstance(v, FOOD_ITEM_KEYS[k])})
+        c = {k: v for k, v in i.items() if k in FOOD_ITEM_KEYS and isinstance(v, FOOD_ITEM_KEYS[k])
+             and not isinstance(v, bool)}
+        if "nutrients" in c:
+            c["nutrients"] = _clean_nutrients(c["nutrients"])
+        if "source" in c and c["source"] not in FOOD_SOURCES:
+            raise ValueError(f"source must be one of {', '.join(FOOD_SOURCES)}")
+        if "notes" in c:
+            c["notes"] = c["notes"][:500]
+        c["name"] = c["name"].strip()[:200]
+        if not c["name"]:
+            raise ValueError("each item needs a name")
+        clean.append(_flatten_nutrients(c))
     with _FOOD_LOCK:
         store = _load_food()
         rec = store.setdefault(day, {"items": [], "totals": {}})
@@ -5568,30 +5684,96 @@ def mf_item(food: dict, parse=None) -> dict:
         print(f"[macrofactor] parse failed for {name!r}: {e}")
         parsed = []
     if parsed:
-        def total(k):
-            vals = [p[k] for p in parsed if isinstance(p.get(k), (int, float))]
-            return round(sum(vals), 1) if vals else None
-        for k in ("fibre", "fermented", "grams", "sugar", "sodium_mg"):
-            v = total(k)
-            if v is not None:
-                item[k] = v
-        plants = []
-        for p in parsed:
-            plants.extend(x for x in (p.get("plants") or []) if x not in plants)
-        item["plants"] = plants
-        adds = []
-        for p in parsed:
-            adds.extend(x for x in (p.get("additives") or []) if x not in adds)
-        if adds:
-            item["additives"] = adds
-        novas = [p["nova"] for p in parsed if isinstance(p.get("nova"), int)]
-        if novas:
-            item["nova"] = max(novas)
-        eirs = [p["eir"] for p in parsed if isinstance(p.get("eir"), (int, float))]
-        if eirs:
-            item["eir"] = max(eirs)
+        item.update(_parsed_extras(parsed))
         _score_processing(item)
     return item
+
+
+ZOE_EXTRA_KEYS = ("fibre", "fermented", "grams", "sugar", "sodium_mg", "plants", "additives", "nova", "eir")
+
+
+def _parsed_extras(parsed: list) -> dict:
+    """The parser's ZOE / processing inputs for one food, merged across the parts it returned."""
+    out = {}
+
+    def total(k):
+        vals = [p[k] for p in parsed if isinstance(p.get(k), (int, float))]
+        return round(sum(vals), 1) if vals else None
+    for k in ("fibre", "fermented", "grams", "sugar", "sodium_mg"):
+        v = total(k)
+        if v is not None:
+            out[k] = v
+    plants = []
+    for p in parsed:
+        plants.extend(x for x in (p.get("plants") or []) if x not in plants)
+    out["plants"] = plants
+    adds = []
+    for p in parsed:
+        adds.extend(x for x in (p.get("additives") or []) if x not in adds)
+    if adds:
+        out["additives"] = adds
+    novas = [p["nova"] for p in parsed if isinstance(p.get("nova"), int)]
+    if novas:
+        out["nova"] = max(novas)
+    eirs = [p["eir"] for p in parsed if isinstance(p.get("eir"), (int, float))]
+    if eirs:
+        out["eir"] = max(eirs)
+    return out
+
+
+def enrich_food_items(items: list, parse=None) -> list:
+    """Items Claude logs with its own numbers (label, staple, USDA): those numbers are kept exactly;
+    the parser only fills the ZOE / processing inputs the item doesn't already carry (plants,
+    fermented, NOVA class, eating rate, additives, and fibre/sugar/sodium/grams only if missing).
+    Nothing is saved. Parsing is best-effort: an item the parser can't read is returned as given."""
+    if not isinstance(items, list) or not items or len(items) > 30:
+        raise ValueError("items must be a non-empty list (max 30)")
+    parse = parse or parse_food_text
+    out = [None] * len(items)
+
+    def work(n, raw):
+        if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"].strip():
+            raise ValueError("each item needs a name")
+        item = dict(raw)
+        if "nutrients" in item:
+            item["nutrients"] = _clean_nutrients(item["nutrients"])
+        _flatten_nutrients(item)
+        if all(k in item for k in ("plants", "fermented", "nova")):
+            _score_processing(item)
+            out[n] = item
+            return
+        grams = f" ({item['grams']:g} g)" if isinstance(item.get("grams"), (int, float)) else ""
+        desc = (f"{item['name'].replace(',', ' ')}{grams} — " + " ".join(
+            f"{item[k]:g} {u}" for k, u in (("cal", "kcal"), ("protein", "g protein"), ("carbs", "g carbs"),
+                                             ("fat", "g fat")) if isinstance(item.get(k), (int, float))))
+        try:
+            parsed = parse(desc) or []
+        except Exception as e:
+            print(f"[food] enrich failed for {item['name']!r}: {e}")
+            parsed = []
+        extras = _parsed_extras(parsed) if parsed else {}       # a failed parse says nothing about plants
+        for k, v in extras.items():
+            if item.get(k) is None:
+                item[k] = v
+        _score_processing(item)
+        out[n] = item
+
+    errs = []
+
+    def guarded(n, raw):
+        try:
+            work(n, raw)
+        except ValueError as e:
+            errs.append(str(e))
+
+    threads = [threading.Thread(target=guarded, args=(n, raw), daemon=True) for n, raw in enumerate(items)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=90)
+    if errs:
+        raise ValueError(errs[0])
+    return [o if o is not None else dict(items[n]) for n, o in enumerate(out)]
 
 
 def mf_fetch(day: str) -> dict:
@@ -5719,6 +5901,17 @@ def mf_mark_dry(day: str, feed: list) -> bool:
         return True
     except ValueError:
         return False
+
+
+def food_mark_dry(day: str, store: dict = None) -> bool:
+    """A finished day with food in the hub's own log (any source, e.g. Claude) and nothing alcoholic →
+    a dry night, as the MacroFactor sync used to do. Food eaten before the 05:00 rollover the next
+    morning counts for the evening. Never overrides a logged drink or an answer."""
+    store = _load_food() if store is None else store
+    nxt = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    items = list((store.get(day) or {}).get("items") or [])
+    items += [i for i in (store.get(nxt) or {}).get("items") or [] if str(i.get("at") or "99") < DAY_ROLLOVER]
+    return mf_mark_dry(day, [{"name": i.get("name")} for i in items])
 
 
 def mf_apply(day: str, foods: list, parse=None, background: bool = None) -> dict:
@@ -6056,6 +6249,9 @@ def get_food(day: str = None) -> dict:
     store = _load_food()
     rec = dict(store.get(day, {"items": [], "totals": {}}))
     rec["targets"] = FOOD_TARGETS
+    sums = {"items": rec.get("items") or []}
+    _recalc_totals(sums)                         # days saved before nutrient_totals existed get them too
+    rec["nutrient_totals"] = sums["nutrient_totals"]
     for i in rec.get("items", []):
         if "processing" not in i:
             _score_processing(i)   # older/copied items may carry the inputs but predate scoring
@@ -6350,6 +6546,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, history_series(days))
             except Exception as e:
                 self._send(500, {"error": str(e)})
+        elif u.path == "/weight/daily":
+            try:
+                self._send(200, weight_daily(q.get("start", [None])[0], q.get("end", [None])[0]))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
         elif u.path == "/oura/daily":
             try:
                 self._send(200, oura_daily(q.get("start", [None])[0], q.get("end", [None])[0]))
@@ -6620,6 +6821,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"items": parse_food_text(payload.get("text", ""))})
             except Exception as e:
                 self._send(502, {"error": str(e)})
+        elif u.path == "/food/enrich":
+            try:
+                self._send(200, {"items": enrich_food_items(payload.get("items"))})
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
         elif u.path == "/food/items":
             try:
                 self._send(200, add_food_items(payload.get("items"), payload.get("meal"),

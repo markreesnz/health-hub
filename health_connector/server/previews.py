@@ -103,6 +103,78 @@ def preview_meal(text: str, meal: str, day: str | None = None, at: str | None = 
                        'text), then apply with health_apply.'}
 
 
+DUPLICATE_MINUTES = 15
+FOOD_FIELDS = ('name', 'cal', 'protein', 'carbs', 'fat', 'fibre', 'sugar', 'sodium_mg', 'grams', 'nutrients',
+               'plants', 'fermented', 'nova', 'notes')
+
+
+def _norm(name) -> str:
+    return re.sub(r'[^a-z0-9]+', ' ', str(name or '').lower()).strip()
+
+
+def _minutes(hhmm) -> int | None:
+    try:
+        h, m = (int(x) for x in str(hhmm).split(':')[:2])
+        return h * 60 + m
+    except (TypeError, ValueError):
+        return None
+
+
+def possible_duplicates(new_items: list, logged: list, at: str | None) -> list:
+    """Logged items with the same name as a new one, eaten within 15 minutes of it (or with no time)."""
+    t, out = _minutes(at), []
+    for n in new_items:
+        for i in logged:
+            if _norm(i.get('name')) != _norm(n.get('name')):
+                continue
+            ti = _minutes(i.get('at'))
+            if t is None or ti is None or abs(t - ti) <= DUPLICATE_MINUTES:
+                out.append({'name': i.get('name'), 'at': i.get('at'), 'cal': i.get('cal'),
+                            'source': i.get('source') or 'app', 'id': i.get('id')})
+    return out
+
+
+def preview_food(items: list, meal: str, day: str | None = None, at: str | None = None) -> dict:
+    """Claude's own numbers (staple, label, USDA, MacroFactor history) for each food eaten; the hub only
+    adds ZOE inputs that are missing. Flags a likely duplicate already in the log."""
+    if meal not in MEALS:
+        raise HealthError(f'meal must be one of {", ".join(MEALS)}')
+    now = datetime.now(NZ)
+    day = day or now.date().isoformat()
+    date.fromisoformat(day)
+    if at is not None and not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at):
+        raise HealthError('time eaten must be HH:MM')
+    if at is None and day == now.date().isoformat():
+        at = now.strftime('%H:%M')
+    if not items or len(items) > 30:
+        raise HealthError('Give 1-30 foods.')
+    clean = []
+    for i in items:
+        row = {k: i[k] for k in FOOD_FIELDS if i.get(k) is not None}
+        if not str(row.get('name') or '').strip():
+            raise HealthError('Each food needs a name.')
+        if row.get('plants') is not None:
+            row['plants'] = [{'name': str(p), 'kind': 'plant'} if not isinstance(p, dict) else p for p in row['plants']]
+        row['source'] = 'claude'
+        clean.append(row)
+    enriched = hub.post('/food/enrich', {'items': clean})['items']
+    logged = hub.get('/food', date=day).get('items') or []
+    dups = possible_duplicates(enriched, logged, at)
+    draft = _save_draft('log_food', {'day': day, 'meal': meal, 'items': enriched, 'at': at})
+    totals = {k: round(sum(i.get(k) or 0 for i in enriched), 1) for k in ('cal', 'protein', 'carbs', 'fat', 'fibre')}
+    return {'status': 'preview', 'preview_id': draft['preview_id'], 'day': day, 'meal': meal, 'time_eaten': at,
+            'items': [{**{k: i.get(k) for k in ('name', 'cal', 'protein', 'carbs', 'fat', 'fibre', 'fermented')},
+                       'micros_given': len(i.get('nutrients') or {}),
+                       'plants': [p.get('name') if isinstance(p, dict) else p for p in i.get('plants') or []],
+                       'processing': (i.get('processing') or {}).get('label')}
+                      for i in enriched],
+            'totals': totals, 'possible_duplicates': dups,
+            'message': 'Nothing saved yet. ' + (
+                'A food with the same name is already logged within 15 minutes: tell Mark it looks like a '
+                'duplicate and apply only if he confirms. ' if dups else '') +
+                'Apply with health_apply.'}
+
+
 def apply(preview_id: str, request_id: str) -> dict:
     if not re.fullmatch(r'[a-f0-9]{32}', preview_id or '') or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', request_id or ''):
         raise HealthError('Use a valid preview_id and an 8–80 character request_id. Reuse both after an uncertain response.')
@@ -125,11 +197,12 @@ def apply(preview_id: str, request_id: str) -> dict:
         out = {'status': 'already_applied' if result.get('already_applied') else 'applied',
                'logged': f, 'day': {k: result['day'][k] for k in ('date', 'std', 'broken')},
                'reset': result['reset']}
-    elif draft['action'] == 'log_meal':
+    elif draft['action'] in ('log_meal', 'log_food'):
         result = hub.post('/food/items', {'day': f['day'], 'meal': f['meal'], 'items': f['items'], 'entry_id': hub_id,
                                           'at': f.get('at')})
         out = {'status': 'already_applied' if result.get('already_applied') else 'applied',
                'day': f['day'], 'meal': f['meal'], 'day_totals': result.get('totals'),
+               'day_fibre': (result.get('nutrient_totals') or {}).get('fibre'),
                'zoe': {k: (result.get('zoe') or {}).get(k) for k in ('score', 'plants_week', 'ferments', 'fibre',
                                                                       'processing_score', 'todo')}}
     else:

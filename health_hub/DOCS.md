@@ -488,6 +488,27 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Claude logs food here, and reads weight (1.30.0)
+- Health Hub is the food record; MacroFactor no longer needs a tap on the phone. Claude logs each food with its
+  own numbers (staple, label, USDA or MacroFactor history): kcal, protein, carbs, fat, fibre, and a full
+  `nutrients` panel using MacroFactor's names (`saturatedFat`, `potassium`, `iron`, `vitaminD`…), plus where the
+  numbers came from in `notes`. Items are tagged `source: "claude"`.
+- `POST /food/enrich {items}` (nothing saved): keeps every number given and asks the parser only for the ZOE
+  inputs an item lacks (plants, fermented, NOVA class, eating rate, additives; fibre/sugar/sodium/grams only if
+  missing). A failed parse leaves plants unknown rather than empty. `POST /food/items` saves as before and now
+  accepts `nutrients`, `source` (`claude` / `app` / `macrofactor`) and `notes`.
+- Each day carries `nutrient_totals`: fibre, sugar and sodium across all items, and the summed `nutrients` of
+  the items that have a panel (with how many do). `GET /food` returns it for older days too.
+- `GET /weight/daily?start=&end=`: one row per day with the stored scale weight, its source (Withings, or Apple
+  Health via Health Auto Export) and time, and the smoothed trend weight; at most 366 days, default 30. A
+  reading more than 15% (or 5 kg) off its neighbours within 30 days is left out.
+- Dry nights no longer depend on MacroFactor: after the 05:00 rollover the hub marks yesterday dry when its
+  own food log has food and nothing alcoholic in it (the same rule the MacroFactor sync used). A logged drink or
+  an answer is never overridden. Log drinks with the drink tool, not as food.
+- MacroFactor sync: clear `macrofactor_url` / `macrofactor_token` in the add-on options to switch it off; the
+  foods it already brought in stay.
+- Tests: `test_food_log.py`.
+
 ## Daily Oura rows for Health (cloud) (1.29.0)
 
 - New read-only `GET /oura/daily?start=YYYY-MM-DD&end=YYYY-MM-DD` (both optional; default the last 30 days, at most 366): one row per NZ day with Oura HRV (RMSSD), lowest sleeping heart rate, sleep score, readiness and total sleep minutes. Only values from the Oura API are used; anything missing is null. The Health Connector's read-only **Health (cloud)** MCP serves it as `health_daily`.

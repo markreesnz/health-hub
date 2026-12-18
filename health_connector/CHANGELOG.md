@@ -1,3 +1,10 @@
+## 1.7.0
+
+- New `health_preview_log_food` → `health_apply`: Claude logs food into the Health Hub with its own numbers (kcal, macros, fibre, a nutrients panel with micronutrients, notes on the source), backdated if needed. The hub keeps the numbers and only adds missing ZOE inputs. The preview lists `possible_duplicates`: the same food already logged within 15 minutes.
+- New reads `health_food_log(date)` (one day's items with nutrients, totals incl. fibre and micronutrients, ZOE status) and `health_weight(start_date, end_date)` (daily scale weight with source and time, smoothed trend, latest).
+- Health (cloud) gains the two reads too (still read-only: no writes, deletes or syncs).
+- Needs Health Hub 1.30.0.
+
 ## 1.6.0
 
 - New read-only **Health (cloud)** connector at `/api/health_cloud_mcp` beside the existing one, with one tool, `health_daily(start_date, end_date)`: one row per calendar day (Pacific/Auckland), ascending, with Oura HRV (RMSSD), lowest sleeping heart rate, sleep score, readiness, total sleep minutes and when the hub stored them. Oura values only; missing values are null. Defaults to the last 30 days, at most 366 days a call. No write, delete or sync tools. Needs Health Hub 1.29.0.

@@ -1,0 +1,124 @@
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import hub
+import previews
+import reads
+from hub import HealthError
+
+
+class FakeHub:
+    def __init__(self):
+        self.food = [{'id': 'a1', 'name': 'Standard breakfast', 'at': '07:30', 'cal': 584, 'source': 'claude',
+                      'plants': [{'name': 'cabbage', 'kind': 'plant'}], 'processing': {'label': 'Low risk'},
+                      'nutrients': {'iron': 3.2}, 'zoe_pending': True}]
+        self.posts = []
+
+    def get(self, path, **query):
+        if path == '/food':
+            return {'items': list(self.food), 'totals': {'cal': 584}, 'nutrient_totals': {'fibre': 3.1},
+                    'targets': {'cal': 2000}, 'zoe': {'score': 50, 'fibre': 3.1, 'extra': 1}, 'timing': {'first': '07:30'}}
+        if path == '/weight/daily':
+            return {'rows': [], 'query': query}
+        raise AssertionError(path)
+
+    def post(self, path, body):
+        self.posts.append((path, body))
+        if path == '/food/enrich':
+            return {'items': [{**i, 'plants': i.get('plants', [{'name': 'tomato', 'kind': 'plant'}]),
+                               'processing': {'level': 'low', 'label': 'Low risk'}} for i in body['items']]}
+        if path == '/food/items':
+            if any(i.get('entry') == body['entry_id'] for i in self.food):
+                return {'already_applied': True, 'totals': {}}
+            self.food += [{**i, 'entry': body['entry_id'], 'at': body['at']} for i in body['items']]
+            return {'totals': {'cal': 700}, 'nutrient_totals': {'fibre': 9}, 'zoe': {'score': 60}}
+        raise AssertionError(path)
+
+
+class FoodTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ['HEALTH_RUNTIME'] = self.tmp.name
+        self.hub = FakeHub()
+        self.patches = [mock.patch.object(hub, 'get', self.hub.get), mock.patch.object(hub, 'post', self.hub.post)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def salsa(self, **kw):
+        return {'name': 'Salsa (30 g)', 'cal': 10, 'protein': 0.4, 'carbs': 2, 'fat': 0, 'fibre': 0.6,
+                'nutrients': {'sodium': 120, 'vitaminC': 3}, 'notes': 'USDA generic, amount guessed', **kw}
+
+    def test_preview_then_apply_keeps_claudes_numbers_once(self):
+        p = previews.preview_food([self.salsa()], 'lunch', '2026-12-18', '12:10')
+        self.assertEqual(p['possible_duplicates'], [])
+        self.assertEqual((p['items'][0]['cal'], p['items'][0]['micros_given'], p['items'][0]['plants']), (10, 2, ['tomato']))
+        sent = self.hub.posts[0][1]['items'][0]
+        self.assertEqual((sent['source'], sent['notes']), ('claude', 'USDA generic, amount guessed'))
+        a = previews.apply(p['preview_id'], 'req-food-0001')
+        self.assertEqual((a['status'], a['day_fibre']), ('applied', 9))
+        again = previews.apply(p['preview_id'], 'req-food-0001')
+        self.assertEqual(again['status'], 'already_applied')
+        self.assertEqual(sum(1 for i in self.hub.food if i['name'] == 'Salsa (30 g)'), 1)
+        self.assertEqual(self.hub.food[-1]['at'], '12:10')
+
+    def test_same_food_within_15_minutes_is_flagged(self):
+        p = previews.preview_food([self.salsa(name='standard  BREAKFAST')], 'breakfast', '2026-12-18', '07:40')
+        self.assertEqual([d['id'] for d in p['possible_duplicates']], ['a1'])
+        self.assertIn('duplicate', p['message'])
+        far = previews.preview_food([self.salsa(name='Standard breakfast')], 'breakfast', '2026-12-18', '08:00')
+        self.assertEqual(far['possible_duplicates'], [])
+
+    def test_given_plants_are_kept_and_strings_become_plants(self):
+        previews.preview_food([self.salsa(plants=['tomato', 'onion'], fermented=0)], 'lunch', '2026-12-18', '12:00')
+        sent = self.hub.posts[0][1]['items'][0]
+        self.assertEqual(sent['plants'], [{'name': 'tomato', 'kind': 'plant'}, {'name': 'onion', 'kind': 'plant'}])
+
+    def test_bad_input(self):
+        with self.assertRaises(HealthError):
+            previews.preview_food([self.salsa()], 'brunch', '2026-12-18', '12:00')
+        with self.assertRaises(HealthError):
+            previews.preview_food([self.salsa()], 'lunch', '2026-12-18', '25:00')
+        with self.assertRaises(HealthError):
+            previews.preview_food([{'name': ' ', 'cal': 1}], 'lunch', '2026-12-18', '12:00')
+        with self.assertRaises(HealthError):
+            previews.preview_food([], 'lunch', '2026-12-18', '12:00')
+
+    def test_food_log_read_is_trimmed(self):
+        r = reads.food_log('2026-12-18')
+        [i] = r['items']
+        self.assertEqual((i['plants'], i['processing'], i['nutrients']), (['cabbage'], 'Low risk', {'iron': 3.2}))
+        self.assertNotIn('zoe_pending', i)
+        self.assertNotIn('extra', r['zoe'])
+        self.assertEqual(r['nutrient_totals'], {'fibre': 3.1})
+
+    def test_weight_passes_dates(self):
+        self.assertEqual(reads.weight('2026-12-01', '2026-12-18')['query'], {'start': '2026-12-01', 'end': '2026-12-18'})
+
+    def test_paths_are_allowed(self):
+        self.assertIn('/food', hub.READ_PATHS)
+        self.assertIn('/weight/daily', hub.READ_PATHS)
+        self.assertIn('/food/enrich', hub.WRITE_PATHS)
+
+
+class ToolTests(unittest.TestCase):
+    def test_tools_registered(self):
+        import asyncio
+        import cloud
+        import server
+        names = {t.name for t in asyncio.run(server.mcp.list_tools())}
+        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight'} <= names)
+        cloud_names = {t.name for t in asyncio.run(cloud.mcp.list_tools())}
+        self.assertEqual(cloud_names, {'health_daily', 'health_weight', 'health_food_log'})
+        for t in asyncio.run(cloud.mcp.list_tools()):
+            self.assertTrue(t.annotations.readOnlyHint)
+
+
+if __name__ == '__main__':
+    unittest.main()

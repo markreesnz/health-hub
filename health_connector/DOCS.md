@@ -18,11 +18,15 @@ Health Hub and log a drink or a meal from any device with the Mac asleep.
 | `health_experiments` | The active experiment and past results with measured effects and verdicts |
 | `health_preview_log_drink` → `health_apply` | Log a drink (preview shows the day it lands on and any rules it breaks) |
 | `health_preview_log_meal` → `health_apply` | Log a meal (preview shows the parsed items, macros, plants, fibre and processed-food risk) |
+| `health_preview_log_food` → `health_apply` | Log food with Claude's own numbers (macros, fibre, micronutrient panel, notes); preview flags the same food logged within 15 minutes |
+| `health_food_log` | One day's food log with nutrients, fibre/micronutrient totals and ZOE status |
+| `health_weight` | Daily scale weight (Withings or Apple Health) with time, smoothed trend and latest |
 
 ### Health (cloud): read-only
 
 A second endpoint, `/api/health_cloud_mcp`, serves a separate MCP server with
-read-only tools only (no writes, deletes or sync triggers):
+read-only tools only (no writes, deletes or sync triggers): `health_daily` below, plus
+`health_weight` and `health_food_log` (the same reads as above).
 
 | Tool | What it does |
 |---|---|
