@@ -488,6 +488,13 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Claude edits and deletes food (1.32.0)
+
+- `POST /food/replace` {day, id, items, entry_id, meal?, at?} swaps one logged food for items given
+  with their own numbers, in the same place, meal and time unless given; `entry_id` makes a retry land
+  once. A MacroFactor food replaced this way is remembered so the sync doesn't add it back.
+  Deleting uses the existing `POST /food/remove`.
+
 ## Weight only from real weigh-ins (1.31.0)
 
 - The Home Assistant weight sensor keeps showing the last weigh-in until a new one arrives, and the

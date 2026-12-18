@@ -38,6 +38,15 @@ class FakeHub:
                 return {'already_applied': True, 'totals': {}}
             self.food += [{**i, 'entry': body['entry_id'], 'at': body['at']} for i in body['items']]
             return {'totals': {'cal': 700}, 'nutrient_totals': {'fibre': 9}, 'zoe': {'score': 60}}
+        if path == '/food/replace':
+            if any(i.get('entry') == body['entry_id'] for i in self.food):
+                return {'already_applied': True, 'totals': {}}
+            n = next(k for k, i in enumerate(self.food) if i['id'] == body['id'])
+            self.food[n:n + 1] = [{**i, 'id': f'r{k}', 'entry': body['entry_id']} for k, i in enumerate(body['items'])]
+            return {'totals': {'cal': sum(i.get('cal', 0) for i in self.food)}}
+        if path == '/food/remove':
+            self.food = [i for i in self.food if i['id'] != body['id']]
+            return {'totals': {'cal': sum(i.get('cal', 0) for i in self.food)}}
         if path == '/cut/settings':
             self.cut.update(body['settings'])
             return {}
@@ -97,6 +106,25 @@ class FoodTests(unittest.TestCase):
         with self.assertRaises(HealthError):
             previews.preview_food([], 'lunch', '2026-12-18', '12:00')
 
+    def test_edit_replaces_one_food_once(self):
+        p = previews.preview_edit_food('2026-12-18', 'a1', [self.salsa(name='Eggs, 2 large', cal=143)])
+        self.assertEqual((p['replaces']['name'], p['day_kcal_before'], p['day_kcal_after']), ('Standard breakfast', 584, 143))
+        self.assertEqual(self.hub.food[0]['name'], 'Standard breakfast')     # preview changes nothing
+        r = previews.apply(p['preview_id'], 'edit-breakfast-1')
+        self.assertEqual((r['status'], self.hub.food[0]['name'], self.hub.food[0]['source']), ('applied', 'Eggs, 2 large', 'claude'))
+        self.assertEqual(previews.apply(p['preview_id'], 'edit-breakfast-1')['status'], 'already_applied')
+        self.assertEqual(len(self.hub.food), 1)
+        with self.assertRaises(HealthError):
+            previews.preview_edit_food('2026-12-18', 'zzzz', [self.salsa()])
+
+    def test_delete_removes_once(self):
+        p = previews.preview_delete_food('2026-12-18', 'a1')
+        self.assertEqual((p['removes']['name'], p['day_kcal_after']), ('Standard breakfast', 0))
+        self.assertEqual(len(self.hub.food), 1)
+        self.assertEqual(previews.apply(p['preview_id'], 'delete-bfast')['status'], 'applied')
+        self.assertEqual(self.hub.food, [])
+        self.assertEqual(previews.apply(p['preview_id'], 'delete-bfast')['status'], 'already_applied')
+
     def test_set_calorie_target_only(self):
         p = previews.preview_targets({'kcal': 2000, 'protein': None})
         self.assertEqual(p['changes'], {'kcal': {'from': 2442.0, 'to': 2000.0}})
@@ -131,7 +159,7 @@ class ToolTests(unittest.TestCase):
         import cloud
         import server
         names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight', 'health_preview_set_targets'} <= names)
+        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight', 'health_preview_set_targets', 'health_preview_edit_food', 'health_preview_delete_food'} <= names)
         cloud_names = {t.name for t in asyncio.run(cloud.mcp.list_tools())}
         self.assertEqual(cloud_names, {'health_daily', 'health_weight', 'health_food_log'})
         for t in asyncio.run(cloud.mcp.list_tools()):

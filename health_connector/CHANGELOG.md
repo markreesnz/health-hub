@@ -1,3 +1,7 @@
+## 1.9.0
+
+- New `health_preview_edit_food` and `health_preview_delete_food` → `health_apply`: correct one logged food (replace it with Claude's own numbers, or split it into parts) or remove it. Previews show the day's kcal before and after. Needs Health Hub 1.32.0.
+
 ## 1.8.0
 
 - New `health_preview_set_targets` → `health_apply`: change the daily food targets (kcal, protein, carbs, fat, fibre); only the ones given change. Needs Health Hub 1.31.0.

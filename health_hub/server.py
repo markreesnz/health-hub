@@ -5561,18 +5561,8 @@ def _eaten_at(at: str = None, day: str = None):
     return now.strftime("%H:%M") if day in (None, now.date().isoformat()) else None
 
 
-def add_food_items(items: list, meal: str, day: str = None, entry_id: str = None,
-                   at: str = None) -> dict:
-    """Append already-parsed items to the day's log. `entry_id` makes retries idempotent;
-    `at` is the time eaten (default now, for today)."""
-    at = _eaten_at(at, day)
-    day = day or _nz_now().date().isoformat()
-    date.fromisoformat(day)
-    meal = (meal or "snack").lower()
-    if meal not in ("breakfast", "lunch", "dinner", "snack"):
-        meal = "snack"
-    if entry_id is not None and not re.fullmatch(r"[a-f0-9]{8,32}", str(entry_id)):
-        raise ValueError("entry_id must be 8–32 hex characters")
+def _clean_food_items(items) -> list:
+    """Validate items given with their own numbers (Claude's or the app's) and keep known fields."""
     if not isinstance(items, list) or not items or len(items) > 30:
         raise ValueError("items must be a non-empty list (max 30)")
     clean = []
@@ -5591,6 +5581,22 @@ def add_food_items(items: list, meal: str, day: str = None, entry_id: str = None
         if not c["name"]:
             raise ValueError("each item needs a name")
         clean.append(_flatten_nutrients(c))
+    return clean
+
+
+def add_food_items(items: list, meal: str, day: str = None, entry_id: str = None,
+                   at: str = None) -> dict:
+    """Append already-parsed items to the day's log. `entry_id` makes retries idempotent;
+    `at` is the time eaten (default now, for today)."""
+    at = _eaten_at(at, day)
+    day = day or _nz_now().date().isoformat()
+    date.fromisoformat(day)
+    meal = (meal or "snack").lower()
+    if meal not in ("breakfast", "lunch", "dinner", "snack"):
+        meal = "snack"
+    if entry_id is not None and not re.fullmatch(r"[a-f0-9]{8,32}", str(entry_id)):
+        raise ValueError("entry_id must be 8–32 hex characters")
+    clean = _clean_food_items(items)
     with _FOOD_LOCK:
         store = _load_food()
         rec = store.setdefault(day, {"items": [], "totals": {}})
@@ -5643,6 +5649,44 @@ def remove_food_item(item_id: str, day: str = None) -> dict:
             rec["items"] = [i for i in rec.get("items", []) if i.get("id") != item_id]
             _recalc_totals(rec)
             _save_food(store)
+    return get_food(day)
+
+
+def replace_food_item(item_id: str, items: list, day: str, entry_id: str = None,
+                      meal: str = None, at: str = None) -> dict:
+    """Swap one logged item for new items given with their own numbers (an edit by Claude). The new
+    items keep the old item's meal and time unless given. `entry_id` makes retries land once. A
+    MacroFactor item replaced here is remembered so the sync doesn't re-add it."""
+    date.fromisoformat(day)
+    if entry_id is not None and not re.fullmatch(r"[a-f0-9]{8,32}", str(entry_id)):
+        raise ValueError("entry_id must be 8–32 hex characters")
+    if meal is not None and meal not in ("breakfast", "lunch", "dinner", "snack"):
+        raise ValueError("meal must be breakfast, lunch, dinner or snack")
+    if at is not None:
+        at = _eaten_at(at, day)
+    clean = _clean_food_items(items)
+    with _FOOD_LOCK:
+        store = _load_food()
+        rec = store.get(day) or {"items": [], "totals": {}}
+        if entry_id and any(i.get("entry") == entry_id for i in rec.get("items", [])):
+            return {**get_food(day), "already_applied": True}
+        _ensure_ids(rec)
+        idx = next((n for n, i in enumerate(rec["items"]) if i.get("id") == item_id), None)
+        if idx is None:
+            raise ValueError("no such item on that day")
+        old = rec["items"][idx]
+        for i in clean:
+            i["meal"] = meal or old.get("meal") or "snack"
+            i["id"] = uuid.uuid4().hex[:8]
+            if at or old.get("at"):
+                i["at"] = at or old["at"]
+            if entry_id:
+                i["entry"] = entry_id
+        _mf_ignore(rec, [old])
+        rec["items"][idx:idx + 1] = clean
+        _recalc_totals(rec)
+        rec["synced_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_food(store)
     return get_food(day)
 
 
@@ -6893,6 +6937,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, add_food_items(payload.get("items"), payload.get("meal"),
                                                payload.get("day"), payload.get("entry_id"),
                                                payload.get("at")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+        elif u.path == "/food/replace":
+            try:
+                self._send(200, replace_food_item(payload.get("id", ""), payload.get("items"),
+                                                  payload.get("day") or "", payload.get("entry_id"),
+                                                  payload.get("meal"), payload.get("at")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
         elif u.path == "/food/remove":

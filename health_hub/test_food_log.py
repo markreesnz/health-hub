@@ -86,6 +86,45 @@ class FoodLogTests(unittest.TestCase):
         self.assertEqual((z["fibre"], z["ferments"]), (30, 3))
 
 
+class FoodEditTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = mock.patch.object(server, "FOOD_FILE", os.path.join(self.tmp.name, "food.json"))
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        self.tmp.cleanup()
+
+    def test_replace_keeps_place_meal_and_time_and_lands_once(self):
+        day = "2026-12-19"
+        server.add_food_items([{"name": "2 eggs, GF toast and chilli oil", "cal": 310, "source": "macrofactor"}], "breakfast", day, at="09:14")
+        server.add_food_items([{"name": "Tuna", "cal": 396}], "lunch", day, at="11:55")
+        store = server._load_food()
+        store[day]["items"][0]["mf"] = "2 eggs gf toast"       # as the MacroFactor sync stores it
+        server._save_food(store)
+        old = server.get_food(day)["items"][0]["id"]
+        new = [{"name": "Eggs, 2 large", "cal": 143, "protein": 12.6, "nutrients": {"iron": 1.8}, "source": "claude"},
+               {"name": "Apostle chilli oil (10 g)", "cal": 69, "fat": 6.7, "source": "claude"}]
+        r = server.replace_food_item(old, new, day, entry_id="abcdef12")
+        names = [i["name"] for i in r["items"]]
+        self.assertEqual(names, ["Eggs, 2 large", "Apostle chilli oil (10 g)", "Tuna"])
+        self.assertEqual({(i["meal"], i["at"]) for i in r["items"][:2]}, {("breakfast", "09:14")})
+        self.assertEqual(r["totals"]["cal"], 143 + 69 + 396)
+        self.assertIn("2 eggs gf toast", server._load_food()[day]["mf_ignored"])
+        again = server.replace_food_item(old, new, day, entry_id="abcdef12")
+        self.assertTrue(again["already_applied"])
+        self.assertEqual(len(again["items"]), 3)
+
+    def test_replace_refuses_unknown_item_and_bad_items(self):
+        server.add_food_items([{"name": "Tuna", "cal": 396}], "lunch", "2026-12-19", at="11:55")
+        with self.assertRaises(ValueError):
+            server.replace_food_item("nope", [{"name": "x", "cal": 1}], "2026-12-19")
+        iid = server.get_food("2026-12-19")["items"][0]["id"]
+        with self.assertRaises(ValueError):
+            server.replace_food_item(iid, [], "2026-12-19")
+
+
 class DryNightTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

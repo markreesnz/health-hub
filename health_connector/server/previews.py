@@ -175,6 +175,63 @@ def preview_food(items: list, meal: str, day: str | None = None, at: str | None 
                 'Apply with health_apply.'}
 
 
+def _clean_food(items: list) -> list:
+    if not items or len(items) > 30:
+        raise HealthError('Give 1-30 foods.')
+    clean = []
+    for i in items:
+        row = {k: i[k] for k in FOOD_FIELDS if i.get(k) is not None}
+        if not str(row.get('name') or '').strip():
+            raise HealthError('Each food needs a name.')
+        if row.get('plants') is not None:
+            row['plants'] = [{'name': str(p), 'kind': 'plant'} if not isinstance(p, dict) else p for p in row['plants']]
+        row['source'] = 'claude'
+        clean.append(row)
+    return clean
+
+
+def _logged_item(day: str, item_id: str) -> tuple[dict, dict]:
+    date.fromisoformat(day)
+    log = hub.get('/food', date=day)
+    item = next((i for i in log.get('items') or [] if i.get('id') == item_id), None)
+    if item is None:
+        raise HealthError(f'No food with id {item_id} on {day}. Read the day with health_food_log for ids.')
+    return log, item
+
+
+def _brief(i: dict) -> dict:
+    return {k: i.get(k) for k in ('id', 'name', 'meal', 'at', 'cal', 'protein', 'fibre', 'source') if i.get(k) is not None}
+
+
+def preview_edit_food(day: str, item_id: str, items: list, meal: str | None = None, at: str | None = None) -> dict:
+    """Replace one logged food with Claude's own numbers (one or more items); meal and time stay unless given."""
+    if meal is not None and meal not in MEALS:
+        raise HealthError(f'meal must be one of {", ".join(MEALS)}')
+    if at is not None and not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at):
+        raise HealthError('time eaten must be HH:MM')
+    log, old = _logged_item(day, item_id)
+    enriched = hub.post('/food/enrich', {'items': _clean_food(items)})['items']
+    fields = {'day': day, 'id': item_id, 'items': enriched, 'meal': meal, 'at': at}
+    draft = _save_draft('edit_food', fields, replaces=_brief(old))
+    new_cal = sum(i.get('cal') or 0 for i in enriched)
+    day_cal = (log.get('totals') or {}).get('cal') or 0
+    return {'status': 'preview', 'preview_id': draft['preview_id'], 'day': day,
+            'replaces': _brief(old),
+            'with': [{**{k: i.get(k) for k in ('name', 'cal', 'protein', 'carbs', 'fat', 'fibre')},
+                      'micros_given': len(i.get('nutrients') or {})} for i in enriched],
+            'day_kcal_before': round(day_cal), 'day_kcal_after': round(day_cal - (old.get('cal') or 0) + new_cal),
+            'message': 'Nothing changed yet. Apply with health_apply only if Mark asked for this change.'}
+
+
+def preview_delete_food(day: str, item_id: str) -> dict:
+    log, old = _logged_item(day, item_id)
+    draft = _save_draft('delete_food', {'day': day, 'id': item_id}, removes=_brief(old))
+    day_cal = (log.get('totals') or {}).get('cal') or 0
+    return {'status': 'preview', 'preview_id': draft['preview_id'], 'day': day, 'removes': _brief(old),
+            'day_kcal_before': round(day_cal), 'day_kcal_after': round(day_cal - (old.get('cal') or 0)),
+            'message': 'Nothing removed yet. Apply with health_apply only if Mark asked to delete this food.'}
+
+
 TARGET_FIELDS = ('kcal', 'protein', 'carbs', 'fat', 'fibre')
 
 
@@ -223,6 +280,22 @@ def apply(preview_id: str, request_id: str) -> dict:
                'day_fibre': (result.get('nutrient_totals') or {}).get('fibre'),
                'zoe': {k: (result.get('zoe') or {}).get(k) for k in ('score', 'plants_week', 'ferments', 'fibre',
                                                                       'processing_score', 'todo')}}
+    elif draft['action'] == 'edit_food':
+        result = hub.post('/food/replace', {'day': f['day'], 'id': f['id'], 'items': f['items'], 'entry_id': hub_id,
+                                            'meal': f.get('meal'), 'at': f.get('at')})
+        out = {'status': 'already_applied' if result.get('already_applied') else 'applied',
+               'day': f['day'], 'replaced': draft.get('replaces'), 'day_totals': result.get('totals'),
+               'day_fibre': (result.get('nutrient_totals') or {}).get('fibre')}
+    elif draft['action'] == 'delete_food':
+        current = hub.get('/food', date=f['day']).get('items') or []
+        if not any(i.get('id') == f['id'] for i in current):
+            if receipt_path.exists():
+                result, status = {'totals': hub.get('/food', date=f['day']).get('totals')}, 'already_applied'
+            else:
+                raise HealthError('That food is no longer in the log. Nothing changed.')
+        else:
+            result, status = hub.post('/food/remove', {'day': f['day'], 'id': f['id']}), 'applied'
+        out = {'status': status, 'day': f['day'], 'removed': draft.get('removes'), 'day_totals': result.get('totals')}
     elif draft['action'] == 'set_targets':
         hub.post('/cut/settings', {'settings': f})
         after = hub.get('/targets')
