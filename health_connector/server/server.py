@@ -161,9 +161,21 @@ def health_weight(start_date: Day | None = None, end_date: Day | None = None) ->
     return _wrap(reads.weight, start_date, end_date)
 
 
+@mcp.tool(annotations=PREVIEW)
+def health_preview_set_targets(
+    kcal: Annotated[float | None, Field(ge=1000, le=5000, description='Daily calorie target')] = None,
+    protein: Annotated[float | None, Field(ge=0, le=400, description='Daily protein target, g')] = None,
+    carbs: Annotated[float | None, Field(ge=0, le=600, description='Daily carb ceiling, g')] = None,
+    fat: Annotated[float | None, Field(ge=0, le=300, description='Daily fat target, g')] = None,
+    fibre: Annotated[float | None, Field(ge=0, le=100, description='Daily fibre target, g')] = None,
+) -> dict:
+    """Preview changing Mark's daily food targets (the ones the food log and weight-loss plan score against). Only the targets given change. Nothing is saved until health_apply; only change a target Mark asked to change."""
+    return _wrap(previews.preview_targets, {'kcal': kcal, 'protein': protein, 'carbs': carbs, 'fat': fat, 'fibre': fibre})
+
+
 @mcp.tool(annotations=WRITE)
 def health_apply(preview_id: str, request_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{8,80}$')]) -> dict:
-    """Save a previewed drink, food or meal. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
+    """Save a previewed drink, food, meal or target change. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
     return _wrap(previews.apply, preview_id, request_id)
 
 

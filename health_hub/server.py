@@ -1849,6 +1849,28 @@ def _weight_plausible(value, day: str = None, series: dict = None,
     return abs(value - baseline) <= max(baseline * max_pct, 5)
 
 
+HA_TIME_ATTRS = ("date", "timestamp", "sample_date", "endDate", "end_date", "end", "startDate", "start_date")
+
+
+def _ha_reading_time(state: dict):
+    """When a Home Assistant reading was taken, in local time: the sample's own date attribute
+    if Health Auto Export sent one, else when HA last saw the value change. None if neither parses."""
+    attrs = state.get("attributes") or {}
+    raws = [attrs.get(k) for k in HA_TIME_ATTRS] + [state.get("last_changed")]
+    for raw in raws:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        raw = raw.strip()
+        for parse in (lambda r: datetime.fromisoformat(r.replace("Z", "+00:00")),
+                      lambda r: datetime.strptime(r[:25], "%Y-%m-%d %H:%M:%S %z")):
+            try:
+                t = parse(raw)
+            except (ValueError, TypeError):
+                continue
+            return t.astimezone() if t.tzinfo else t
+    return None
+
+
 def metrics_from_ha(states=None) -> dict:
     """Read today's health metrics from HA (Health Auto Export's native export, `hae.` domain)."""
     if states is None:
@@ -1884,9 +1906,19 @@ def metrics_from_ha(states=None) -> dict:
                 if key == "weight" and not _weight_plausible(val):
                     print(f"[metrics] rejected implausible weight reading {val}kg from HA")
                     break
+                taken = None
+                if key == "weight":
+                    # The sensor keeps showing the last weigh-in until a new one arrives, so on a day
+                    # with no weigh-in it would be stored again under today's date. Only a reading
+                    # actually taken today counts.
+                    taken = _ha_reading_time(s)
+                    if taken is None or taken.date() != date.today():
+                        break
                 out[key] = {"value": val, "unit": unit,
                             "source": src, "entity_id": s["entity_id"],
                             "from_oura": "oura" in json.dumps(attrs).lower()}
+                if taken is not None:
+                    out[key]["time"] = taken.strftime("%H:%M")
             break
     return out
 
@@ -4627,6 +4659,36 @@ def sync_status() -> dict:
             "now": datetime.now().astimezone().isoformat(timespec="seconds")}
 
 
+WEIGHT_ASIDE_FILE = os.path.join(DATA, "weight_set_aside.json")
+
+
+def purge_carried_weights():
+    """One-off repair (1.31.0): before the fix in metrics_from_ha, the live Home Assistant weight
+    sensor's last value was stored again on days with no weigh-in (source "HA", no time), e.g.
+    108.7 on 12, 13 and 14 Dec 2026. None of those can be shown to be a real weigh-in, so they move
+    to weight_set_aside.json (kept, not deleted) and stop counting as weight."""
+    store = _load_metrics_store()
+    moved = {}
+    for day, ms in store.items():
+        w = ms.get("weight") if isinstance(ms, dict) else None
+        if isinstance(w, dict) and w.get("source") == "HA" and not w.get("time"):
+            moved[day] = ms.pop("weight")
+    if moved:
+        aside = {}
+        if os.path.exists(WEIGHT_ASIDE_FILE):
+            with open(WEIGHT_ASIDE_FILE) as f:
+                aside = json.load(f)
+        aside.update(moved)
+        tmp = WEIGHT_ASIDE_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(aside, f, indent=2, sort_keys=True)
+        os.replace(tmp, WEIGHT_ASIDE_FILE)
+        _save_metrics_store(store)
+        print("[repair] set aside weights with no weigh-in time: "
+              + ", ".join(f"{d}={w.get('value')}" for d, w in sorted(moved.items())))
+    return sorted(moved)
+
+
 def purge_bogus_weights():
     """One-off repair: the old substring match could store BMI (~28) or lean mass as
     weight. Anything below the sane floor isn't a body-mass reading — drop it."""
@@ -6932,6 +6994,7 @@ def run_server():
     print(f"Health hub on http://0.0.0.0:{port}  (app at /, ingest at /ingest)")
     # boot steps must never kill the server — a bad data file would crash-loop the add-on
     for step in (purge_bogus_weights,  # drop BMI/lean-mass readings the old matcher stored as weight
+                 purge_carried_weights,  # set aside last-reading-carried-forward weights (no weigh-in time)
                  apply_workouts,       # sync any recorded workouts into the plan on (re)start
                  push_ha_card):        # refresh the card with the current session on (re)start
         try:

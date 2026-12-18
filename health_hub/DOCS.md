@@ -488,6 +488,17 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Weight only from real weigh-ins (1.31.0)
+
+- The Home Assistant weight sensor keeps showing the last weigh-in until a new one arrives, and the
+  hub used to store that value again on days with no weigh-in (with source "HA" and no time). Now a
+  weight from Home Assistant counts only when the sample's own date, or the time HA saw the value
+  change, falls on today; it is stored with that time. Withings readings are unchanged.
+- On start, stored weights with source "HA" and no time are moved to `weight_set_aside.json`
+  (kept, not deleted). They stop counting in the trend, the weight card and the connector.
+- Daily food targets can be changed from Claude with the connector's `health_preview_set_targets`
+  (`POST /cut/settings`); only the targets given change.
+
 ## Claude logs food here, and reads weight (1.30.0)
 - Health Hub is the food record; MacroFactor no longer needs a tap on the phone. Claude logs each food with its
   own numbers (staple, label, USDA or MacroFactor history): kcal, protein, carbs, fat, fibre, and a full

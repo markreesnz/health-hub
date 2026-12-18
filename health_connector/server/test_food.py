@@ -15,6 +15,7 @@ class FakeHub:
                       'plants': [{'name': 'cabbage', 'kind': 'plant'}], 'processing': {'label': 'Low risk'},
                       'nutrients': {'iron': 3.2}, 'zoe_pending': True}]
         self.posts = []
+        self.cut = {'kcal': 2442.0, 'protein': 199.0, 'carbs': 227.0, 'fat': 81.0, 'fibre': 30.0}
 
     def get(self, path, **query):
         if path == '/food':
@@ -22,6 +23,9 @@ class FakeHub:
                     'targets': {'cal': 2000}, 'zoe': {'score': 50, 'fibre': 3.1, 'extra': 1}, 'timing': {'first': '07:30'}}
         if path == '/weight/daily':
             return {'rows': [], 'query': query}
+        if path == '/targets':
+            return {'food': {'daily_macros': {'cal': self.cut['kcal'], 'protein': self.cut['protein']}},
+                    'weight_loss': dict(self.cut)}
         raise AssertionError(path)
 
     def post(self, path, body):
@@ -34,6 +38,9 @@ class FakeHub:
                 return {'already_applied': True, 'totals': {}}
             self.food += [{**i, 'entry': body['entry_id'], 'at': body['at']} for i in body['items']]
             return {'totals': {'cal': 700}, 'nutrient_totals': {'fibre': 9}, 'zoe': {'score': 60}}
+        if path == '/cut/settings':
+            self.cut.update(body['settings'])
+            return {}
         raise AssertionError(path)
 
 
@@ -90,6 +97,17 @@ class FoodTests(unittest.TestCase):
         with self.assertRaises(HealthError):
             previews.preview_food([], 'lunch', '2026-12-18', '12:00')
 
+    def test_set_calorie_target_only(self):
+        p = previews.preview_targets({'kcal': 2000, 'protein': None})
+        self.assertEqual(p['changes'], {'kcal': {'from': 2442.0, 'to': 2000.0}})
+        self.assertEqual(p['unchanged']['protein'], 199.0)
+        self.assertEqual(self.hub.cut['kcal'], 2442.0)          # nothing saved by the preview
+        r = previews.apply(p['preview_id'], 'targets-2000')
+        self.assertEqual(self.hub.posts[-1], ('/cut/settings', {'settings': {'kcal': 2000.0}}))
+        self.assertEqual((r['daily_macros']['cal'], r['weight_loss']['protein']), (2000.0, 199.0))
+        with self.assertRaises(HealthError):
+            previews.preview_targets({'sugar': 10})
+
     def test_food_log_read_is_trimmed(self):
         r = reads.food_log('2026-12-18')
         [i] = r['items']
@@ -113,7 +131,7 @@ class ToolTests(unittest.TestCase):
         import cloud
         import server
         names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight'} <= names)
+        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight', 'health_preview_set_targets'} <= names)
         cloud_names = {t.name for t in asyncio.run(cloud.mcp.list_tools())}
         self.assertEqual(cloud_names, {'health_daily', 'health_weight', 'health_food_log'})
         for t in asyncio.run(cloud.mcp.list_tools()):

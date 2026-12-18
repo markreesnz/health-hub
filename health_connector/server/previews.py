@@ -175,6 +175,24 @@ def preview_food(items: list, meal: str, day: str | None = None, at: str | None 
                 'Apply with health_apply.'}
 
 
+TARGET_FIELDS = ('kcal', 'protein', 'carbs', 'fat', 'fibre')
+
+
+def preview_targets(changes: dict) -> dict:
+    """Daily food targets (the weight-loss plan's kcal, protein, carbs, fat, fibre). Only the
+    fields given change; the rest stay as they are."""
+    changes = {k: v for k, v in (changes or {}).items() if v is not None}
+    if not changes or set(changes) - set(TARGET_FIELDS):
+        raise HealthError('Give one or more of kcal, protein, carbs, fat, fibre.')
+    current = hub.get('/targets')['weight_loss']
+    fields = {k: float(v) for k, v in changes.items()}
+    draft = _save_draft('set_targets', fields)
+    return {'status': 'preview', 'preview_id': draft['preview_id'],
+            'changes': {k: {'from': current.get(k), 'to': v} for k, v in fields.items()},
+            'unchanged': {k: current.get(k) for k in TARGET_FIELDS if k not in fields},
+            'message': 'Nothing saved yet. Apply with health_apply only if Mark asked for this target.'}
+
+
 def apply(preview_id: str, request_id: str) -> dict:
     if not re.fullmatch(r'[a-f0-9]{32}', preview_id or '') or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', request_id or ''):
         raise HealthError('Use a valid preview_id and an 8–80 character request_id. Reuse both after an uncertain response.')
@@ -205,6 +223,11 @@ def apply(preview_id: str, request_id: str) -> dict:
                'day_fibre': (result.get('nutrient_totals') or {}).get('fibre'),
                'zoe': {k: (result.get('zoe') or {}).get(k) for k in ('score', 'plants_week', 'ferments', 'fibre',
                                                                       'processing_score', 'todo')}}
+    elif draft['action'] == 'set_targets':
+        hub.post('/cut/settings', {'settings': f})
+        after = hub.get('/targets')
+        out = {'status': 'applied', 'set': f, 'daily_macros': after['food']['daily_macros'],
+               'weight_loss': {k: after['weight_loss'].get(k) for k in TARGET_FIELDS}}
     else:
         raise HealthError('Unknown preview type.')
     _write(receipt_path, {'preview_id': preview_id, 'request_id': request_id, 'status': out['status'],

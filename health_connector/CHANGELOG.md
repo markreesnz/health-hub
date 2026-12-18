@@ -1,3 +1,7 @@
+## 1.8.0
+
+- New `health_preview_set_targets` → `health_apply`: change the daily food targets (kcal, protein, carbs, fat, fibre); only the ones given change. Needs Health Hub 1.31.0.
+
 ## 1.7.0
 
 - New `health_preview_log_food` → `health_apply`: Claude logs food into the Health Hub with its own numbers (kcal, macros, fibre, a nutrients panel with micronutrients, notes on the source), backdated if needed. The hub keeps the numbers and only adds missing ZOE inputs. The preview lists `possible_duplicates`: the same food already logged within 15 minutes.
