@@ -1,3 +1,9 @@
+## 1.10.0
+
+- Saved foods: `health_saved_foods` (read), `health_preview_save_food` (add, replace or remove up to 60) and `health_preview_log_saved_food` (log by grams or servings; the hub scales the saved numbers). Needs Health Hub 1.33.0.
+- `health_weight_progress`: trend, weekly average weigh-ins, pace against the plan and the goal date at the current pace (also on Health (cloud), read-only).
+- `health_preview_log_waist`: log a waist measurement to the weight-loss plan.
+
 ## 1.9.0
 
 - New `health_preview_edit_food` and `health_preview_delete_food` → `health_apply`: correct one logged food (replace it with Claude's own numbers, or split it into parts) or remove it. Previews show the day's kcal before and after. Needs Health Hub 1.32.0.

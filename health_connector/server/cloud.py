@@ -32,6 +32,15 @@ def health_daily(start_date: Day | None = None, end_date: Day | None = None) -> 
 
 
 @mcp.tool(annotations=READ)
+def health_weight_progress() -> dict:
+    """Weight-loss progress: trend weight, weekly average weigh-ins (Mon-Sun, last 8 weeks) with week-on-week change, pace against the plan, kg to go, the date the goal weight is reached at the current pace and on plan, and recent waist readings."""
+    try:
+        return reads.weight_progress()
+    except HealthError as error:
+        raise ValueError(str(error)) from None
+
+
+@mcp.tool(annotations=READ)
 def health_weight(start_date: Day | None = None, end_date: Day | None = None) -> dict:
     """Daily scale weight (kg) stored by Health Hub, one row per day (Pacific/Auckland) ascending: {date, weight_kg, source, time, trend_kg}, plus latest. source is Withings or Apple Health; trend_kg is the hub's smoothed trend. Defaults to the last 30 days; at most 366 days. No weigh-in is null, never filled in."""
     try:

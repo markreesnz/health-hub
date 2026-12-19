@@ -232,6 +232,48 @@ def preview_delete_food(day: str, item_id: str) -> dict:
             'message': 'Nothing removed yet. Apply with health_apply only if Mark asked to delete this food.'}
 
 
+def preview_log_saved(items: list, meal: str, day: str | None = None, at: str | None = None) -> dict:
+    """Log saved foods by amount: the hub scales each saved food's numbers, then it is previewed like any food."""
+    if not items or len(items) > 30:
+        raise HealthError('Give 1-30 saved foods.')
+    portions = hub.post('/foods/saved/portion', {'items': items})['items']
+    return preview_food(portions, meal, day, at)
+
+
+def preview_save_food(foods: list, remove: bool = False) -> dict:
+    """Add or replace saved foods (same name replaces), or remove them."""
+    if not foods or len(foods) > 60:
+        raise HealthError('Give 1-60 saved foods.')
+    current = {f.get('name', '').strip().lower(): f for f in hub.get('/foods/saved').get('foods') or []}
+    rows = []
+    for food in foods:
+        name = str((food or {}).get('name') or '').strip()
+        if not name:
+            raise HealthError('A saved food needs a name.')
+        if not remove and food.get('cal') is None:
+            raise HealthError(f'{name} needs cal.')
+        old = current.get(name.lower())
+        if remove and not old:
+            raise HealthError(f'No saved food is called {name}.')
+        rows.append({'name': name, 'action': 'remove' if remove else ('replace' if old else 'add'),
+                     'cal': food.get('cal'), 'was_cal': (old or {}).get('cal'), 'basis': food.get('basis', '100g')})
+    draft = _save_draft('save_food', {'foods': foods, 'remove': remove})
+    return {'status': 'preview', 'preview_id': draft['preview_id'], 'changes': rows,
+            'message': 'Nothing saved yet. Apply with health_apply.'}
+
+
+def preview_log_waist(cm: float, day: str | None = None) -> dict:
+    day = day or datetime.now(NZ).date().isoformat()
+    date.fromisoformat(day)
+    if not 60 <= cm <= 160:
+        raise HealthError('Waist must be 60-160 cm.')
+    waist = hub.get('/cut').get('waist') or {}
+    draft = _save_draft('log_waist', {'cm': round(float(cm), 1), 'date': day})
+    return {'status': 'preview', 'preview_id': draft['preview_id'], 'would_log': {'date': day, 'cm': round(float(cm), 1)},
+            'previous': waist.get('latest'), 'goal_cm': waist.get('goal'),
+            'message': 'Nothing saved yet. Apply with health_apply. A second reading on the same day replaces the first.'}
+
+
 TARGET_FIELDS = ('kcal', 'protein', 'carbs', 'fat', 'fibre')
 
 
@@ -296,6 +338,17 @@ def apply(preview_id: str, request_id: str) -> dict:
         else:
             result, status = hub.post('/food/remove', {'day': f['day'], 'id': f['id']}), 'applied'
         out = {'status': status, 'day': f['day'], 'removed': draft.get('removes'), 'day_totals': result.get('totals')}
+    elif draft['action'] == 'save_food':
+        if f['remove']:
+            result = {'removed': [hub.post('/foods/saved', {'food': food, 'remove': True})['removed']['name']
+                                  for food in f['foods']]}
+        else:
+            result = hub.post('/foods/saved', {'foods': f['foods']})
+        out = {'status': 'applied', **result}
+    elif draft['action'] == 'log_waist':
+        result = hub.post('/cut/waist', {'cm': f['cm'], 'date': f['date']})
+        waist = result.get('waist') or {}
+        out = {'status': 'applied', 'logged': f, 'latest': waist.get('latest'), 'goal_cm': waist.get('goal')}
     elif draft['action'] == 'set_targets':
         hub.post('/cut/settings', {'settings': f})
         after = hub.get('/targets')

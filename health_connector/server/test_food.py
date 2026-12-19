@@ -23,6 +23,17 @@ class FakeHub:
                     'targets': {'cal': 2000}, 'zoe': {'score': 50, 'fibre': 3.1, 'extra': 1}, 'timing': {'first': '07:30'}}
         if path == '/weight/daily':
             return {'rows': [], 'query': query}
+        if path == '/cut':
+            return {'date': '2026-12-19', 'settings': {'goal_weight': 100.0, 'start_date': '2026-11-26', 'start_weight': 110.9,
+                                                       'rate_pct_wk': 1.0},
+                    'weight': {'trend': 107.44, 'scale': 106.85, 'scale_date': '2026-12-18', 'week_change_kg': -0.6,
+                               'eta': '2027-03-10', 'planned_end': '2027-01-30', 'to_go': 7.4, 'points': [1] * 50},
+                    'waist': {'latest': {'t': '2026-12-06', 'v': 103.0}, 'goal': 86.0, 'due': True, 'points': []}}
+        if path == '/weight/weekly':
+            return {'weeks': [{'week_start': '2026-12-14', 'avg_kg': 106.8, 'weigh_ins': 4}]}
+        if path == '/foods/saved':
+            foods = [{'name': 'Standard breakfast', 'basis': 'serving', 'cal': 584}]
+            return {'foods': [f for f in foods if not query.get('q') or query['q'].lower() in f['name'].lower()]}
         if path == '/targets':
             return {'food': {'daily_macros': {'cal': self.cut['kcal'], 'protein': self.cut['protein']}},
                     'weight_loss': dict(self.cut)}
@@ -47,6 +58,15 @@ class FakeHub:
         if path == '/food/remove':
             self.food = [i for i in self.food if i['id'] != body['id']]
             return {'totals': {'cal': sum(i.get('cal', 0) for i in self.food)}}
+        if path == '/foods/saved/portion':
+            return {'items': [{'name': f"{i['name']} ({i['amount']} {i['unit']})", 'cal': 584 * i['amount'], 'protein': 44,
+                               'nutrients': {'iron': 4.0}} for i in body['items']]}
+        if path == '/foods/saved':
+            if body.get('foods'):
+                return {'added': [f['name'] for f in body['foods']], 'replaced': [], 'count': 9}
+            return {'removed': body['food']}
+        if path == '/cut/waist':
+            return {'waist': {'latest': {'t': body['date'], 'v': body['cm']}, 'goal': 86.0}}
         if path == '/cut/settings':
             self.cut.update(body['settings'])
             return {}
@@ -125,6 +145,31 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.hub.food, [])
         self.assertEqual(previews.apply(p['preview_id'], 'delete-bfast')['status'], 'already_applied')
 
+    def test_log_saved_food_goes_through_the_food_preview(self):
+        p = previews.preview_log_saved([{'name': 'breakfast', 'amount': 1, 'unit': 'serving'}], 'breakfast', '2026-12-19', '08:00')
+        self.assertEqual((p['items'][0]['cal'], p['items'][0]['micros_given']), (584, 1))
+        r = previews.apply(p['preview_id'], 'saved-bfast-1')
+        self.assertEqual(r['status'], 'applied')
+        self.assertEqual(self.hub.food[-1]['source'], 'claude')
+
+    def test_save_replace_remove_and_waist(self):
+        p = previews.preview_save_food([{'name': 'Standard breakfast', 'basis': 'serving', 'cal': 590},
+                                        {'name': 'Kumara', 'cal': 86}])
+        self.assertEqual([(c['action'], c['was_cal']) for c in p['changes']], [('replace', 584), ('add', None)])
+        self.assertEqual(previews.apply(p['preview_id'], 'save-food-1')['added'], ['Standard breakfast', 'Kumara'])
+        r = previews.apply(previews.preview_save_food([{'name': 'standard breakfast'}], remove=True)['preview_id'], 'rm-food-1')
+        self.assertEqual(r['removed'], ['standard breakfast'])
+        with self.assertRaises(HealthError):
+            previews.preview_save_food([{'name': 'Nothing like it'}], remove=True)
+        w = previews.preview_log_waist(101.5, '2026-12-19')
+        self.assertEqual(w['previous']['v'], 103.0)
+        self.assertEqual(previews.apply(w['preview_id'], 'waist-1912')['latest'], {'t': '2026-12-19', 'v': 101.5})
+
+    def test_weight_progress_is_trimmed(self):
+        r = reads.weight_progress()
+        self.assertEqual((r['trend_kg'], r['goal_date_at_current_pace'], r['weekly_averages'][0]['avg_kg']), (107.44, '2027-03-10', 106.8))
+        self.assertNotIn('points', str(r.keys()))
+
     def test_set_calorie_target_only(self):
         p = previews.preview_targets({'kcal': 2000, 'protein': None})
         self.assertEqual(p['changes'], {'kcal': {'from': 2442.0, 'to': 2000.0}})
@@ -159,9 +204,9 @@ class ToolTests(unittest.TestCase):
         import cloud
         import server
         names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight', 'health_preview_set_targets', 'health_preview_edit_food', 'health_preview_delete_food'} <= names)
+        self.assertTrue({'health_preview_log_food', 'health_food_log', 'health_weight', 'health_preview_set_targets', 'health_preview_edit_food', 'health_preview_delete_food', 'health_saved_foods', 'health_preview_log_saved_food', 'health_preview_save_food', 'health_weight_progress', 'health_preview_log_waist'} <= names)
         cloud_names = {t.name for t in asyncio.run(cloud.mcp.list_tools())}
-        self.assertEqual(cloud_names, {'health_daily', 'health_weight', 'health_food_log'})
+        self.assertEqual(cloud_names, {'health_daily', 'health_weight', 'health_food_log', 'health_weight_progress'})
         for t in asyncio.run(cloud.mcp.list_tools()):
             self.assertTrue(t.annotations.readOnlyHint)
 

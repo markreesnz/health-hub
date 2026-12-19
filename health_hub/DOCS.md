@@ -488,6 +488,15 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   day with food logged and no alcohol is recorded as a dry night, so the alcohol → HRV/sleep comparisons
   keep both sides. Drinks you log by hand are never touched.
 
+## Saved foods and weekly weight (1.33.0)
+
+- Saved foods (`data/saved_foods.json`) keep a food's numbers once, per 100 g or per serving, with
+  micronutrients, plants and fermented portions. `GET /foods/saved?q=` lists them; `POST /foods/saved`
+  adds or replaces one (`food`) or several (`foods`), or removes one (`remove`);
+  `POST /foods/saved/portion` scales saved foods to an amount in grams or servings, ready to log.
+- `GET /weight/weekly?weeks=8`: average weigh-in per Mon-Sun week with the change from the week before.
+- Waist readings already go to `POST /cut/waist`; the connector can now log them.
+
 ## Claude edits and deletes food (1.32.0)
 
 - `POST /food/replace` {day, id, items, entry_id, meal?, at?} swaps one logged food for items given

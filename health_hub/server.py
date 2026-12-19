@@ -5617,6 +5617,192 @@ def add_food_items(items: list, meal: str, day: str = None, entry_id: str = None
     return get_food(day)
 
 
+# --------------------------------------------------------------------------- #
+#  Saved foods: label or reference numbers kept once (per 100 g or per serving) so a food
+#  can be logged by amount. Replaces MacroFactor staples now that MacroFactor isn't used.
+# --------------------------------------------------------------------------- #
+SAVED_FOODS_FILE = os.path.join(DATA, "saved_foods.json")
+_SAVED_LOCK = threading.Lock()
+SAVED_NUM_KEYS = ("cal", "protein", "carbs", "fat", "fibre", "sugar", "sodium_mg", "fermented")
+
+
+def _saved_key(name) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
+
+
+def _load_saved() -> dict:
+    if os.path.exists(SAVED_FOODS_FILE):
+        with open(SAVED_FOODS_FILE) as f:
+            return json.load(f)
+    return {}
+
+
+def _save_saved(store: dict):
+    tmp = f"{SAVED_FOODS_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(store, f, indent=2, sort_keys=True)
+    os.replace(tmp, SAVED_FOODS_FILE)
+
+
+def _clean_saved(food: dict) -> dict:
+    if not isinstance(food, dict) or not str(food.get("name") or "").strip():
+        raise ValueError("a saved food needs a name")
+    basis = food.get("basis", "100g")
+    if basis not in ("100g", "serving"):
+        raise ValueError("basis must be 100g or serving")
+    out = {"name": str(food["name"]).strip()[:120], "basis": basis}
+    sg = food.get("serving_g")
+    if sg is not None:
+        if isinstance(sg, bool) or not isinstance(sg, (int, float)) or not 0 < sg <= 5000:
+            raise ValueError("serving_g must be grams, 0-5000")
+        out["serving_g"] = float(sg)
+    if basis == "serving" and food.get("serving_label") is not None:
+        out["serving_label"] = str(food["serving_label"])[:60]
+    for k in SAVED_NUM_KEYS:
+        v = food.get(k)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100000:
+            raise ValueError(f"{k} must be a number")
+        out[k] = float(v)
+    if "cal" not in out:
+        raise ValueError("a saved food needs cal")
+    if food.get("nutrients") is not None:
+        out["nutrients"] = _clean_nutrients(food["nutrients"])
+    if food.get("plants") is not None:
+        if not isinstance(food["plants"], list):
+            raise ValueError("plants must be a list")
+        out["plants"] = [p if isinstance(p, dict) else {"name": str(p)[:60], "kind": "plant"}
+                         for p in food["plants"][:40]]
+    if food.get("notes") is not None:
+        out["notes"] = str(food["notes"])[:500]
+    return out
+
+
+def save_foods(foods: list) -> dict:
+    """Add or replace several saved foods at once (all checked before any is written)."""
+    if not isinstance(foods, list) or not foods or len(foods) > 60:
+        raise ValueError("foods must be a list of 1-60")
+    clean = [_clean_saved(f) for f in foods]
+    with _SAVED_LOCK:
+        store = _load_saved()
+        today = _nz_now().date().isoformat()
+        added, replaced = [], []
+        for c in clean:
+            c["updated"] = today
+            key = _saved_key(c["name"])
+            (replaced if key in store else added).append(c["name"])
+            store[key] = c
+        _save_saved(store)
+    return {"added": added, "replaced": replaced, "count": len(store)}
+
+
+def saved_foods(query: str = None) -> dict:
+    store = _load_saved()
+    q = _saved_key(query) if query else ""
+    foods = [f for k, f in sorted(store.items()) if not q or q in k]
+    return {"foods": foods, "count": len(foods)}
+
+
+def save_food(food: dict, remove: bool = False) -> dict:
+    """Add or replace a saved food (by name), or remove it."""
+    with _SAVED_LOCK:
+        store = _load_saved()
+        if remove:
+            key = _saved_key((food or {}).get("name"))
+            if key not in store:
+                raise ValueError("no saved food with that name")
+            gone = store.pop(key)
+            _save_saved(store)
+            return {"removed": gone}
+        clean = _clean_saved(food)
+        clean["updated"] = _nz_now().date().isoformat()
+        key = _saved_key(clean["name"])
+        before = store.get(key)
+        store[key] = clean
+        _save_saved(store)
+    return {"saved": clean, "replaced": before}
+
+
+def _find_saved(name: str, store: dict) -> dict:
+    key = _saved_key(name)
+    if key in store:
+        return store[key]
+    hits = [k for k in store if key and (key in k or all(w in k for w in key.split()))]
+    if len(hits) == 1:
+        return store[hits[0]]
+    if not hits:
+        raise ValueError(f"no saved food matches '{name}'")
+    raise ValueError(f"'{name}' matches several saved foods: " + ", ".join(store[k]["name"] for k in hits[:8]))
+
+
+def _fmt_amount(x: float) -> str:
+    return str(int(x)) if float(x).is_integer() else f"{x:g}"
+
+
+def portion_saved_food(name: str, amount: float, unit: str = "g", store: dict = None) -> dict:
+    """A log-ready item for `amount` of a saved food: unit 'g' (grams) or 'serving'."""
+    store = _load_saved() if store is None else store
+    f = _find_saved(name, store)
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 < amount <= 5000:
+        raise ValueError("amount must be a positive number")
+    if unit not in ("g", "serving"):
+        raise ValueError("unit must be g or serving")
+    sg = f.get("serving_g")
+    if f["basis"] == "100g":
+        if unit == "g":
+            factor, grams = amount / 100, amount
+        elif sg:
+            factor, grams = amount * sg / 100, amount * sg
+        else:
+            raise ValueError(f"{f['name']} has no serving size; give grams")
+    else:
+        if unit == "serving":
+            factor, grams = amount, (amount * sg if sg else None)
+        elif sg:
+            factor, grams = amount / sg, amount
+        else:
+            raise ValueError(f"{f['name']} is saved per serving with no weight; give servings")
+    if unit == "g":
+        label = f"{_fmt_amount(amount)} g"
+    else:
+        what = f.get("serving_label") or "serving"
+        label = f"{_fmt_amount(amount)} {what}" + (f", {_fmt_amount(round(grams))} g" if grams else "")
+    item = {"name": f"{f['name']} ({label})"}
+    for k in SAVED_NUM_KEYS:
+        if k in f:
+            item[k] = round(f[k] * factor, 2 if k == "fermented" else 1)
+    if grams:
+        item["grams"] = round(grams, 1)
+    if f.get("nutrients"):
+        item["nutrients"] = {k: round(v * factor, 3) for k, v in f["nutrients"].items()}
+    if f.get("plants"):
+        item["plants"] = f["plants"]
+    item["notes"] = ("Saved food" + (f": {f['notes']}" if f.get("notes") else ""))[:500]
+    return item
+
+
+def weekly_weights(weeks: int = 8, today: date = None, metrics: dict = None) -> list:
+    """Average weigh-in per Mon-Sun week, newest last, with how many weigh-ins each rests on."""
+    today = today or _nz_now().date()
+    weeks = max(1, min(int(weeks), 52))
+    monday = today - timedelta(days=today.weekday())
+    rows = weight_daily((monday - timedelta(weeks=weeks - 1)).isoformat(), today.isoformat(),
+                        metrics=metrics, today=today)["rows"]
+    out = []
+    for w in range(weeks):
+        start = monday - timedelta(weeks=weeks - 1 - w)
+        end = start + timedelta(days=6)
+        vals = [r["weight_kg"] for r in rows if r["weight_kg"] is not None
+                and start.isoformat() <= r["date"] <= end.isoformat()]
+        out.append({"week_start": start.isoformat(), "avg_kg": round(statistics.mean(vals), 2) if vals else None,
+                    "weigh_ins": len(vals), "complete": end < today})
+    for prev, cur in zip(out, out[1:]):
+        if prev["avg_kg"] is not None and cur["avg_kg"] is not None:
+            cur["change_kg"] = round(cur["avg_kg"] - prev["avg_kg"], 2)
+    return out
+
+
 def usual_foods(days: int = 30, limit: int = 8, store: dict = None) -> list:
     """The foods logged most often lately (latest version of each), for one-tap repeats."""
     store = _load_food() if store is None else store
@@ -6684,6 +6870,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, alcohol_status(q.get("date", [None])[0]))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
+        elif u.path == "/foods/saved":
+            self._send(200, saved_foods((q.get("q") or [None])[0]))
+        elif u.path == "/weight/weekly":
+            try:
+                self._send(200, {"weeks": weekly_weights(int((q.get("weeks") or ["8"])[0]))})
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
         elif u.path == "/food/usual":
             self._send(200, {"usual": usual_foods()})
         elif u.path == "/macrofactor":
@@ -6938,6 +7131,21 @@ class Handler(BaseHTTPRequestHandler):
                                                payload.get("day"), payload.get("entry_id"),
                                                payload.get("at")))
             except ValueError as e:
+                self._send(400, {"error": str(e)})
+        elif u.path == "/foods/saved":
+            try:
+                if payload.get("foods") is not None:
+                    self._send(200, save_foods(payload.get("foods")))
+                else:
+                    self._send(200, save_food(payload.get("food") or {}, bool(payload.get("remove"))))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+        elif u.path == "/foods/saved/portion":
+            try:
+                store = _load_saved()
+                self._send(200, {"items": [portion_saved_food(i.get("name"), i.get("amount"), i.get("unit", "g"), store)
+                                           for i in (payload.get("items") or [])][:30]})
+            except (ValueError, AttributeError) as e:
                 self._send(400, {"error": str(e)})
         elif u.path == "/food/replace":
             try:

@@ -19,6 +19,11 @@ Health Hub and log a drink or a meal from any device with the Mac asleep.
 | `health_preview_log_drink` → `health_apply` | Log a drink (preview shows the day it lands on and any rules it breaks) |
 | `health_preview_log_meal` → `health_apply` | Log a meal (preview shows the parsed items, macros, plants, fibre and processed-food risk) |
 | `health_preview_log_food` → `health_apply` | Log food with Claude's own numbers (macros, fibre, micronutrient panel, notes); preview flags the same food logged within 15 minutes |
+| `health_saved_foods` | Saved foods with their numbers per 100 g or per serving |
+| `health_preview_log_saved_food` → `health_apply` | Log saved foods by grams or servings |
+| `health_preview_save_food` → `health_apply` | Add, replace or remove saved foods |
+| `health_weight_progress` | Trend, weekly averages, pace and the goal date |
+| `health_preview_log_waist` → `health_apply` | Log a waist measurement |
 | `health_preview_edit_food` / `health_preview_delete_food` → `health_apply` | Correct one logged food with Claude's numbers, or remove it; preview shows the day's kcal before and after |
 | `health_preview_set_targets` → `health_apply` | Change daily food targets (kcal, protein, carbs, fat, fibre); only the ones given change |
 | `health_food_log` | One day's food log with nutrients, fibre/micronutrient totals and ZOE status |

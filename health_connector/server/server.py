@@ -26,7 +26,7 @@ from hub import HealthError
 
 INSTRUCTIONS = '''Access Mark's Health Hub (hosted on his always-on Home Assistant): today's food log scored against ZOE's rules, drinks logged against his alcohol rules and 30-day reset, date-range summaries with weight/HRV/sleep, his targets, and the Sunday weekly review. Be plain and non-judgemental; report rules kept or broken as facts.
 Call health_targets before advising: it is the authoritative list of his food targets (ZOE rules: 30 different plants a week, 3 fermented portions and 30 g fibre a day, minimal medium/high-risk processed food on the ZOE-style processed-food risk scale, a 12-hour eating window; gluten-, dairy- and egg-free, no liver or oysters) and alcohol rules (30-day reset, then dry Mon-Thu, max 2 NZ standard drinks, nothing after 8pm). Use health_food_sleep to answer how food and drink affect his sleep, and say how many nights a comparison rests on. Drink days are "drink", "dry" (confirmed), "unknown" (not logged — never assume dry) or "future". The drinking day rolls over at 05:00.
-Food log: Health Hub is Mark's food record (MacroFactor is no longer written to). Log food with health_preview_log_food, giving your own numbers for each food as eaten (staple, label, USDA or MacroFactor history: kcal, macros, fibre and a nutrients panel with the main micronutrients, MacroFactor nutrient names); the hub adds ZOE inputs you leave out. Read a day with health_food_log and daily weight with health_weight. health_preview_log_meal instead lets the hub estimate everything from free text. Correct a logged food with health_preview_edit_food and remove one with health_preview_delete_food (ids from health_food_log). Log alcoholic drinks with health_preview_log_drink, never as food; a finished day with food and no drinks is marked a dry night by the hub.
+Food log: Health Hub is Mark's food record (MacroFactor is no longer written to). Log food with health_preview_log_food, giving your own numbers for each food as eaten (staple, label, USDA or MacroFactor history: kcal, macros, fibre and a nutrients panel with the main micronutrients, MacroFactor nutrient names); the hub adds ZOE inputs you leave out. Read a day with health_food_log and daily weight with health_weight. health_preview_log_meal instead lets the hub estimate everything from free text. Saved foods (health_saved_foods) hold label numbers: log them by amount with health_preview_log_saved_food, and save new labels with health_preview_save_food. Progress and the 100 kg date: health_weight_progress; waist: health_preview_log_waist. Correct a logged food with health_preview_edit_food and remove one with health_preview_delete_food (ids from health_food_log). Log alcoholic drinks with health_preview_log_drink, never as food; a finished day with food and no drinks is marked a dry night by the hub.
 Writes are preview-then-apply, like the Finance connector: health_preview_log_drink, health_preview_log_food or health_preview_log_meal computes exactly what would be saved and returns a preview_id; health_apply saves it. Only log what Mark asked you to log. Pass a request_id you choose (8-80 characters) and reuse the same preview_id and request_id if a response is uncertain — the write lands once. Check parsed meal portions with Mark when they look off and re-preview instead of applying. Never invent intake or numbers that are not in the data.'''
 
 mcp = FastMCP('Health', instructions=INSTRUCTIONS, log_level='ERROR')
@@ -149,6 +149,69 @@ def health_preview_log_food(
     return _wrap(previews.preview_food, [i.model_dump(exclude_none=True) for i in items], meal, date, time_eaten)
 
 
+class SavedPortion(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=120, description='Saved food name (or a clear part of it)')]
+    amount: Annotated[float, Field(gt=0, le=5000)]
+    unit: Literal['g', 'serving'] = 'g'
+
+
+class SavedFood(BaseModel):
+    """A food's numbers kept once, per 100 g or per serving (label first, else USDA)."""
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    basis: Literal['100g', 'serving'] = '100g'
+    serving_g: Annotated[float | None, Field(gt=0, le=5000, description='Grams in one serving, if known')] = None
+    serving_label: Annotated[str | None, Field(max_length=60, description='e.g. "slice", "plate"')] = None
+    cal: Annotated[float, Field(ge=0, le=10000)]
+    protein: Annotated[float | None, Field(ge=0, le=1000)] = None
+    carbs: Annotated[float | None, Field(ge=0, le=1000)] = None
+    fat: Annotated[float | None, Field(ge=0, le=1000)] = None
+    fibre: Annotated[float | None, Field(ge=0, le=500)] = None
+    sugar: Annotated[float | None, Field(ge=0, le=1000)] = None
+    sodium_mg: Annotated[float | None, Field(ge=0, le=100000)] = None
+    fermented: Annotated[float | None, Field(ge=0, le=10, description='ZOE fermented portions per basis')] = None
+    nutrients: Annotated[dict[str, float] | None, Field(description='Micronutrients per basis, MacroFactor names')] = None
+    plants: Annotated[list[str] | None, Field(max_length=40)] = None
+    notes: Annotated[str | None, Field(max_length=500, description='Where the numbers came from')] = None
+
+
+@mcp.tool(annotations=READ)
+def health_saved_foods(query: Annotated[str | None, Field(max_length=120)] = None) -> dict:
+    """Mark's saved foods (label or reference numbers per 100 g or per serving), optionally filtered by name. Check here first when logging a food he eats often."""
+    return _wrap(reads.saved_foods, query)
+
+
+@mcp.tool(annotations=PREVIEW)
+def health_preview_log_saved_food(
+    items: Annotated[list[SavedPortion], Field(min_length=1, max_length=30)],
+    meal: Literal['breakfast', 'lunch', 'dinner', 'snack'],
+    date: Day | None = None,
+    time_eaten: Annotated[str | None, Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$', description='HH:MM NZ time; default now when logging for today')] = None,
+) -> dict:
+    """Preview logging saved foods by amount (grams or servings); the hub scales the saved numbers, micronutrients included. Same duplicate check as health_preview_log_food. Nothing is saved until health_apply."""
+    return _wrap(previews.preview_log_saved, [i.model_dump() for i in items], meal, date, time_eaten)
+
+
+@mcp.tool(annotations=PREVIEW)
+def health_preview_save_food(foods: Annotated[list[SavedFood], Field(min_length=1, max_length=60)], remove: bool = False) -> dict:
+    """Preview adding or replacing saved foods (same name replaces), or removing them with remove=true. Save label numbers whenever Mark shows a label. Nothing changes until health_apply."""
+    return _wrap(previews.preview_save_food, [f.model_dump(exclude_none=True) for f in foods], remove)
+
+
+@mcp.tool(annotations=READ)
+def health_weight_progress() -> dict:
+    """Weight-loss progress: trend weight, weekly average weigh-ins (Mon-Sun, last 8 weeks) with week-on-week change, pace against the plan, kg to go, the date 100 kg is reached at the current pace and on plan, and recent waist readings."""
+    return _wrap(reads.weight_progress)
+
+
+@mcp.tool(annotations=PREVIEW)
+def health_preview_log_waist(
+    cm: Annotated[float, Field(ge=60, le=160)],
+    date: Day | None = None,
+) -> dict:
+    """Preview logging a waist measurement (cm) to the weight-loss plan; default today. Nothing is saved until health_apply."""
+    return _wrap(previews.preview_log_waist, cm, date)
+
+
 @mcp.tool(annotations=PREVIEW)
 def health_preview_edit_food(
     date: Day,
@@ -196,7 +259,7 @@ def health_preview_set_targets(
 
 @mcp.tool(annotations=WRITE)
 def health_apply(preview_id: str, request_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{8,80}$')]) -> dict:
-    """Save a previewed drink, food, meal, food edit or delete, or target change. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
+    """Save a previewed drink, food, meal, food edit or delete, saved food, waist reading or target change. Choose a request_id and reuse the same preview_id and request_id when retrying; the write lands once. A drink preview is refused if that day's drinks changed since — preview again."""
     return _wrap(previews.apply, preview_id, request_id)
 
 
