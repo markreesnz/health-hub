@@ -21,12 +21,25 @@ MORNING, EVENING = 1794159000, 1794204000
 
 
 class DailyTests(unittest.TestCase):
-    def test_first_weigh_in_of_the_local_day_wins(self):
+    def test_lowest_weigh_in_of_the_local_day_wins(self):
         d = server.withings_daily([grp(EVENING, 101.9), grp(MORNING, 101.2, 24.5), grp(MORNING - 86400, 101.6)])
         self.assertEqual(d["2026-11-09"]["weight"], 101.2)
         self.assertEqual(d["2026-11-09"]["weight_time"], "06:30")
         self.assertEqual(d["2026-11-09"]["body_fat"], 24.5)
         self.assertEqual(d["2026-11-08"]["weight"], 101.6)
+
+    def test_second_lower_weigh_in_replaces_the_first(self):
+        # 106.74 at 06:30, then 106.5 ten minutes later: 106.5 counts, with its own time and body fat
+        d = server.withings_daily([grp(MORNING, 106.74, 25.0), grp(MORNING + 600, 106.5, 24.8)])
+        self.assertEqual(d["2026-11-09"]["weight"], 106.5)
+        self.assertEqual(d["2026-11-09"]["weight_time"], "06:40")
+        self.assertEqual(d["2026-11-09"]["body_fat"], 24.8)
+
+    def test_lower_evening_reading_counts_and_body_fat_falls_back(self):
+        d = server.withings_daily([grp(MORNING, 101.2, 24.5), grp(EVENING, 100.9)])
+        self.assertEqual(d["2026-11-09"]["weight"], 100.9)
+        self.assertEqual(d["2026-11-09"]["weight_time"], "19:00")
+        self.assertEqual(d["2026-11-09"]["body_fat"], 24.5)     # evening had none, morning's kept
 
     def test_objectives_are_not_measurements(self):
         self.assertEqual(server.withings_daily([grp(MORNING, 95.0, cat=2)]), {})
@@ -113,3 +126,63 @@ class BackgroundLoopTests(unittest.TestCase):
             server.background_tick(st, now=10_120)                 # same seq: not ingested twice
         self.assertEqual(ingest.call_count, 1)
         queue.assert_not_called()
+
+
+class LowestResyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = {}
+        self.patches = [mock.patch.object(server, "WITHINGS_FILE", os.path.join(self.tmp.name, "withings.json")),
+                        mock.patch.object(server, "_load_metrics_store", lambda: self.store),
+                        mock.patch.object(server, "_save_metrics_store", lambda st: None)]
+        for x in self.patches:
+            x.start()
+
+    def tearDown(self):
+        for x in self.patches:
+            x.stop()
+        self.tmp.cleanup()
+
+    def test_resync_runs_once_and_only_when_connected(self):
+        self.assertIsNone(server.withings_lowest_resync())              # not connected: nothing
+        server._withings_save({"client_id": "i", "client_secret": "s", "refresh_token": "r",
+                               "access_token": "a", "expires_at": time.time() + 9999})
+        self.store["2026-11-09"] = {"weight": {"value": 101.2, "unit": "kg", "source": "Withings", "time": "06:30"}}
+        seen = []
+
+        def post(url, params, token=None):
+            seen.append(params["enddate"] - params["startdate"])
+            return {"measuregrps": [grp(MORNING, 101.2), grp(MORNING + 900, 100.95)], "more": 0}
+        with mock.patch.object(server, "_withings_post", post):
+            self.assertIsNotNone(server.withings_lowest_resync())
+            self.assertIsNone(server.withings_lowest_resync())          # marker set: no second pull
+        self.assertEqual(seen, [365 * 86400])
+        self.assertEqual(self.store["2026-11-09"]["weight"]["value"], 100.95)
+        self.assertEqual(self.store["2026-11-09"]["weight"]["time"], "06:45")
+
+    def test_partly_fetched_first_day_keeps_its_stored_weight(self):
+        server._withings_save({"client_id": "i", "client_secret": "s", "refresh_token": "r",
+                               "access_token": "a", "expires_at": time.time() + 9999})
+        self.store["2026-11-09"] = {"weight": {"value": 100.5, "unit": "kg", "source": "Withings", "time": "06:00"}}
+
+        def post(url, params, token=None):
+            return {"measuregrps": [grp(EVENING, 101.9)], "more": 0}
+        # window starts at 18:00 on the 9th, so only the evening reading was fetched
+        with mock.patch.object(server, "_withings_post", post), \
+                mock.patch.object(server.time, "time", lambda: EVENING - 3600 + 86400):
+            server.withings_sync(1)
+        self.assertEqual(self.store["2026-11-09"]["weight"]["value"], 100.5)
+
+
+class AppleLowestTests(unittest.TestCase):
+    def test_apple_health_keeps_the_lowest_of_the_day(self):
+        store = {}
+        pts = [{"date": "2026-11-09 06:30:00 +1300", "qty": 101.4, "source": "Health"},
+               {"date": "2026-11-09 06:40:00 +1300", "qty": 101.1, "source": "Health"},
+               {"date": "2026-11-09 19:00:00 +1300", "qty": 101.8, "source": "Health"}]
+        with mock.patch.object(server, "_load_metrics_store", lambda: store), \
+                mock.patch.object(server, "_save_metrics_store", lambda st: None), \
+                mock.patch.object(server, "_weight_plausible", lambda *a, **k: True), \
+                mock.patch.object(server, "ingest_workouts", lambda w: 0):
+            server.ingest_payload({"data": {"metrics": [{"name": "weight_body_mass", "units": "kg", "data": pts}]}})
+        self.assertEqual(store["2026-11-09"]["weight"]["value"], 101.1)

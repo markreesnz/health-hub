@@ -1190,6 +1190,9 @@ def ingest_payload(payload: dict):
                 if key == "weight" and not _weight_plausible(val, day):
                     print(f"[ingest] rejected implausible weight {val}kg on {day} (source={source})")
                     continue
+                if (key == "weight" and isinstance(existing, dict) and existing.get("source") != "HA"
+                        and isinstance(existing.get("value"), (int, float)) and existing["value"] <= val):
+                    continue    # keep the day's lowest weigh-in (1.34.0)
                 bucket[key] = {
                     "value": val,
                     "unit": unit,
@@ -1230,7 +1233,7 @@ def _oura_creds():
 #  Withings: weight and body fat straight from the scale's cloud (OAuth, like
 #  Oura). Once connected, Withings owns `weight` and `body_fat`: Apple Health
 #  and Home Assistant values for them stop overwriting it. One reading a day —
-#  the first weigh-in, so days compare like with like.
+#  the lowest weigh-in of the NZ day (1.34.0; before that, the first).
 # --------------------------------------------------------------------------- #
 WITHINGS_FILE = os.path.join(DATA, "withings.json")
 WITHINGS_KEYS = ("weight", "body_fat")
@@ -1338,20 +1341,32 @@ def _withings_token() -> str:
 
 
 def withings_daily(groups: list) -> dict:
-    """Withings measure groups → {local day: {metric: value}}, keeping each day's first weigh-in."""
+    """Withings measure groups → {local day: {metric: value}}, keeping each day's lowest weigh-in.
+    Body fat comes from that same weigh-in when the scale measured it then, otherwise from the
+    day's first body-fat reading."""
     tz = weekly_digest.NZ
-    first = {}
+    out = {}
     for g in sorted(groups, key=lambda g: g.get("date") or 0):
         if g.get("category") != 1:                       # 2 = user objectives, not measurements
             continue
         when = datetime.fromtimestamp(g["date"], tz) if tz else datetime.fromtimestamp(g["date"])
         day = when.date().isoformat()
+        vals = {}
         for m in g.get("measures") or []:
             key = WITHINGS_TYPES.get(m.get("type"))
-            if key and key not in first.get(day, {}):
-                first.setdefault(day, {})[key] = round(m["value"] * 10 ** m["unit"], 2)
-                first[day][key + "_time"] = when.strftime("%H:%M")
-    return first
+            if key:
+                vals[key] = round(m["value"] * 10 ** m["unit"], 2)
+        d = out.setdefault(day, {})
+        hhmm = when.strftime("%H:%M")
+        if "weight" in vals and ("weight" not in d or vals["weight"] < d["weight"]):
+            d["weight"], d["weight_time"] = vals["weight"], hhmm
+            if "body_fat" in vals:
+                d["body_fat"], d["body_fat_time"] = vals["body_fat"], hhmm
+        elif "body_fat" in vals and "body_fat" not in d:
+            d["body_fat"], d["body_fat_time"] = vals["body_fat"], hhmm
+        if not d:
+            del out[day]
+    return out
 
 
 def withings_sync(days: int = 14) -> dict:
@@ -1369,9 +1384,14 @@ def withings_sync(days: int = 14) -> dict:
             break
         offset = body.get("offset")
     daily = withings_daily(groups)
+    tz = weekly_digest.NZ
+    window_start = datetime.fromtimestamp(end - days * 86400, tz) if tz else datetime.fromtimestamp(end - days * 86400)
+    partial_day = window_start.date().isoformat()   # only part of this day was fetched
     store = _load_metrics_store()
     for day, vals in daily.items():
         bucket = store.setdefault(day, {})
+        if day == partial_day and isinstance(bucket.get("weight"), dict) and bucket["weight"].get("source") == "Withings":
+            continue
         if "weight" in vals and _weight_plausible(vals["weight"], day):
             bucket["weight"] = {"value": vals["weight"], "unit": "kg", "source": "Withings", "time": vals["weight_time"]}
         if "body_fat" in vals:
@@ -1385,6 +1405,23 @@ def withings_sync(days: int = 14) -> dict:
             w["last_weight"] = {"date": latest, "kg": daily[latest]["weight"]}
         _withings_save(w)
     return {"days": len(daily), "readings": len(groups)}
+
+
+def withings_lowest_resync():
+    """One-off (1.34.0): days stored before the switch to the lowest weigh-in kept the first one.
+    Re-pull a year from Withings once so past days with several weigh-ins get their lowest."""
+    if not withings_status()["connected"]:
+        return None
+    with _WITHINGS_LOCK:
+        if _withings_load().get("lowest_resync_done"):
+            return None
+    result = withings_sync(365)
+    with _WITHINGS_LOCK:
+        w = _withings_load()
+        w["lowest_resync_done"] = True
+        _withings_save(w)
+    print(f"[repair] re-synced a year of Withings weigh-ins to keep each day's lowest: {result}")
+    return result
 
 
 def _device_owned(key: str, existing) -> bool:
@@ -7247,6 +7284,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
 
+def _safe_boot_step(fn):
+    def run():
+        try:
+            fn()
+        except Exception as e:
+            print(f"[boot] {fn.__name__} failed: {e}")
+    return run
+
+
 def run_server():
     port = CONFIG.get("port", 8767)
     srv = HubServer(("0.0.0.0", port), Handler)
@@ -7263,6 +7309,7 @@ def run_server():
     _start_background_loop()  # hourly Oura sync + Home Assistant snapshots, inbox, check-in
     threading.Thread(target=backfill_night_detail, daemon=True).start()
     threading.Thread(target=_withings_loop, daemon=True).start()   # weigh-ins every 30 min
+    threading.Thread(target=_safe_boot_step(withings_lowest_resync), daemon=True).start()  # once
     if MF_URL and MF_TOKEN:
         threading.Thread(target=_mf_loop, daemon=True).start()     # MacroFactor hand-logged foods, every 30 min
     weekly_digest.start_scheduler()  # Mondays 07:30 NZ — cross-app digest email

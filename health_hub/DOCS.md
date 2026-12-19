@@ -321,7 +321,7 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   (e.g. `https://localhost/withings`, or your Nabu Casa URL if that's refused). In the app: ⚙ →
   Withings scale → paste client id, secret and the callback URL → Authorise → paste the URL the
   browser lands on. The first connect pulls a year of weigh-ins; after that it syncs every 30 minutes.
-- One reading per day: the first weigh-in of the (NZ) day, so days compare like with like.
+- One reading per day: the lowest weigh-in of the (NZ) day (from 1.34.0; the first one before that).
 - Once connected, Withings owns `weight` and `body_fat`; Apple Health / Home Assistant values for them
   no longer overwrite it. Tokens and app credentials live in `/share/health/data/withings.json`.
 - API: `GET /withings/status`, `POST /withings/creds {client_id, client_secret, redirect_uri}`,
@@ -553,3 +553,12 @@ Apple-data ingest only work when the Mac is on and reachable from the phone/HA.)
   so last night is compared with them rather than included in them.
 - New read-only endpoint `GET /heart?days=N` (display aggregation only — nothing changes stored or synced data).
 
+
+## Lowest weigh-in of the day (1.34.0)
+- The day's weight is now its lowest weigh-in, not its first. Withings: each sync keeps the lowest
+  reading of each NZ day (body fat from that same weigh-in when measured). Apple Health payloads keep
+  the lowest value they send for a day.
+- One-off on first start: if Withings is connected, the hub re-pulls a year of weigh-ins once, so past
+  days with several readings get their lowest (marker `lowest_resync_done` in withings.json).
+- The day that a sync window only partly covers keeps its stored Withings value.
+- Times are NZ local (Pacific/Auckland). Tests: `test_withings.py`.
